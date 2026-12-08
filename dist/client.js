@@ -1,3 +1,4 @@
+import {practiceRequest} from './practice-client.js';
 import {createSoundscape} from './audio.js';
 import {Planet} from './planet.js';
 import {mountLobby} from './lobby.js';
@@ -8,12 +9,22 @@ const $=id=>document.getElementById(id),canvas=$('world'),planet=new Planet(canv
 const showcaseHome=getTerrain(71,2).nearestLand(norm([.25,.45,1]),.10);
 const showcase={seed:71,time:60,players:[{id:'a',race:'Humans',color:'#e8ba69',home:showcaseHome}],entities:[{id:'castle',type:'city',owner:'a',pos:showcaseHome,hp:460,maxHp:460}]};
 let session=JSON.parse(sessionStorage.getItem('pray-session')||'null'),state,previous=new Map(),received=0,selected=[],mode='',toast='',toastUntil=0,aim=null,watched=false,matched=false,low=localStorage.getItem('pray-quality')==='low',pollGeneration=0;
+let motionStart=new Map(), drawn=[], stepMs=200, visualStart=0, visualTime=0, destination=null;
+let pendingBuild=null,citySelected=false,returnedUntil=0,summonUntil=0,summonMessage="";
 let context=null, lastNumber=null, lastNumberAt=0, alertStarted=null;
 const audio=createSoundscape(localStorage);
 planet.setQuality(low?'low':'normal');
 const self=()=>state?.players.find(p=>p.id===session?.me), own=()=>state?.entities.filter(e=>e.owner===session?.me)||[],hero=()=>own().find(e=>e.type==='champion');
 const tell=msg=>{toast=msg;toastUntil=performance.now()+3800;if(!matched)lobby.error(msg);else hud();};
-async function request(path,body){const response=await fetch('/api/'+path,{method:body===undefined?'GET':'POST',headers:{'Content-Type':'application/json',...(session&&{Authorization:'Bearer '+session.token})},body:JSON.stringify(body)});const data=await response.json();if(!response.ok)throw Object.assign(Error(data.error),{status:response.status});return data;}
+async function request(path,body){
+ const localMatch=session?.token?.startsWith('practice:');
+ const newPractice=path==='enter' && body.mode==='practice' && typeof Worker!=='undefined';
+ if(localMatch)return practiceRequest(path,body,session);
+ if(newPractice){
+   try{return await practiceRequest(path,body,session);}
+   catch(e){if(e.status)throw e;} // Embedded browsers can disable module workers.
+ }
+ let response;try{response=await fetch((globalThis.PRAY_NETWORK?.apiOrigin||'')+'/api/'+path,{method:body===undefined?'GET':'POST',headers:{'Content-Type':'application/json',...(session&&{Authorization:'Bearer '+session.token})},body:JSON.stringify(body)});}catch{throw new TypeError('Multiplayer is unreachable. Check your connection and try again.');}const data=await response.json().catch(()=>({error:'Multiplayer is temporarily unavailable. Try again.'}));if(!response.ok)throw Object.assign(Error(data.error),{status:response.status});return data;}
 async function action(fn){try{await fn()}catch(e){tell(e.message)}}
 async function command(c){
   if(!self()?.alive || state.phase !== 'playing')return false;
@@ -37,12 +48,11 @@ async function leave(){
   }
   reset();
 }
-function reset(){audio.reset();pollGeneration++;session=null;sessionStorage.removeItem('pray-session');context=null;lastNumber=null;alertStarted=null;state=null;matched=false;watched=false;selected=[];mode='';aim=null;toast='';canvas.dataset.view='lobby';planet.magnification=1;planet.focus(norm([.24,.24,1]));$('hud').hidden=true;for(const d of ['menu','result'])if($(d).open)$(d).close();lobby.update(null,null);lobby.show();}
+function reset(){motionStart.clear();drawn=[];destination=null;stepMs=200;citySelected=false;returnedUntil=summonUntil=0;pendingBuild=null;audio.reset();pollGeneration++;session=null;sessionStorage.removeItem('pray-session');context=null;lastNumber=null;alertStarted=null;state=null;matched=false;watched=false;selected=[];mode='';aim=null;toast='';canvas.dataset.view='lobby';planet.magnification=1;planet.focus(norm([.24,.24,1]));$('hud').hidden=true;for(const d of ['menu','result'])if($(d).open)$(d).close();lobby.update(null,null);lobby.show();}
 const lobby=mountLobby($('lobby'),{
  preview(faction){Object.assign(showcase.players[0],{race:faction.name,color:faction.color});showcase.entities[0].kind=faction.name;},
  enter:enterMatch,
- ready:()=>action(()=>request('ready',{})),leave:()=>action(leave),
- invite:()=>action(async()=>{const url=new URL(location.href);url.searchParams.set('room',session.code);try{await navigator.clipboard.writeText(url.href);lobby.error('Invite link copied.')}catch{lobby.error(url.href)}})
+ ready:()=>action(()=>request('ready',{})),leave:()=>action(leave)
 });
 async function enterMatch(opts){
   const entered=await request('enter',opts);
@@ -72,7 +82,7 @@ function renderReport(report){
     identity.append(name,meta);
     identity.style.borderLeft='3px solid '+p.color;
     row.append(identity);
-    for(const value of [p.units+' / '+p.peakUnits,p.sources+' / '+p.peakSources,p.startingSouls,p.harvested,p.recovered??0,p.delivered??0,p.spent,p.souls,p.actions,formatTime(p.seconds),Number(p.apm).toFixed(1)])cell(value);
+    for(const value of [p.units+' / '+p.peakUnits,p.sources+' / '+p.peakSources,(p.harvested??0)+(p.recovered??0)+(p.delivered??0),p.spent,p.souls,p.actions,formatTime(p.seconds),Number(p.apm).toFixed(1)])cell(value);
     return row;
   });
   $('standings').replaceChildren(...rows);
@@ -94,19 +104,47 @@ function showResult(ended){
   }
   if(!dialog.open)dialog.showModal();
 }
-function apply(data){const overlap=state?.code===data.code;previous=new Map((overlap?state.entities:[]).map(e=>[e.id,e.pos]));state=data;received=performance.now();
+function apply(data){
+ const overlap=state?.code===data.code;
+ const continuing=overlap&&matched&&state.phase==='playing';
+ const oldHero=continuing?hero():null;
+ const now=performance.now();
+ if(continuing && data.phase==='playing' && data.time<state.time)return;
+ if(continuing && data.time!==state.time){
+   const observed=Math.max(80,Math.min(1200,now-received));
+   stepMs=stepMs*.25+observed*.75;
+   motionStart=new Map(drawn.map(e=>[e.id,e]));visualStart=visualTime;
+ }else if(!continuing){visualStart=visualTime=data.time||0;motionStart=new Map();drawn=[];stepMs=session?.token?.startsWith('practice:')?100:200;}
+ if(!continuing || data.time!==state.time)received=now;
+ previous=new Map((overlap?state.entities:[]).map(e=>[e.id,e]));state=data;
  if(data.phase==='lobby'){lobby.update(data,session.me);lobby.show();return}
  if(self()?.mana?.constructionAllowance==null){reset();lobby.error('This match uses an older server. Open the updated game server to play.');return;}
  if(!matched){matched=true;lobby.hide();delete canvas.dataset.view;$('hud').hidden=false;planet.focus(self().home);planet.magnification=1.3;selected=hero()?[hero().id]:[];buildSummons();}
+ const arrived=hero();
+ if(continuing&&data.phase==='playing'&&self()?.alive){
+  if(arrived&&arrived.id!==oldHero?.id){
+   clearTarget();citySelected=false;selected=[arrived.id];planet.focusSmooth(arrived.pos);returnedUntil=data.time+4;
+  }
+  const recruits=own().filter(e=>e.type==='unit'&&e.spawnAt!=null&&!previous.has(e.id));
+  if(recruits.length){summonUntil=data.time+4;summonMessage=recruits.map(e=>e.kind).join(', ')+' summoned';}
+ }
+ if(oldHero&&oldHero.id===arrived?.id&&Number.isFinite(arrived.arrivalAt)&&arrived.arrivalAt!==oldHero.arrivalAt)planet.focusSmooth(arrived.arrivalPos||arrived.pos);
  selected=selected.filter(id=>state.entities.some(e=>e.id===id));
  audio.update(data,session.me,planet);
  const p=self(),ended=data.phase==='finished';
  if(!p.alive||ended)showResult(ended);
  hud();}
-async function poll(gen){while(session&&gen===pollGeneration){try{const data=await request('state');if(gen!==pollGeneration)return;$('net').textContent='';apply(data);}
- catch(e){if(gen!==pollGeneration)return;if(e.status===401){reset();lobby.error('Your previous session has ended.');return}
+async function poll(gen){while(session&&gen===pollGeneration){const started=performance.now();let failed=false;try{const data=await request('state');if(gen!==pollGeneration)return;$('net').textContent='';apply(data);}
+ catch(e){failed=true;if(gen!==pollGeneration)return;if(e.status===401){reset();lobby.error('Your previous session has ended.');return}
  $('net').textContent='Reconnecting…';if(!matched)lobby.error('Reconnecting to lobby…');}
- await new Promise(resolve=>setTimeout(resolve,state?.phase==='playing'?200:600));}}
+ const elapsed=performance.now()-started;
+ if(!failed && state?.phase==='finished')return;
+ // Stagger online readers without increasing the average request or checkpoint rate.
+ let delay=failed?800:600;
+ if(!failed && state?.phase==='playing'){
+   delay=session.token.startsWith('practice:')?Math.max(0,100-elapsed):180+Math.random()*40;
+ }
+ await new Promise(resolve=>setTimeout(resolve,delay));}}
 const entity = id => state?.entities.find(e => e.id === id);
 const mobile = e => e && (e.type === 'champion' || e.type === 'unit');
 const selection = () => selected.map(entity).filter(Boolean);
@@ -155,6 +193,7 @@ function clearTarget() {
 }
 
 function choose(which) {
+  citySelected=false;
   const troops = own().filter(e => which === 'hero' ? e.type === 'champion' : e.type === 'unit' && !e.guardPost);
   selected = troops.map(e => e.id);audio.selection(troops[0]);
   clearTarget();
@@ -163,6 +202,7 @@ function choose(which) {
 }
 
 function changeSelection(ids, add) {
+  citySelected=false;
   selected = add ? [...new Set([...selected, ...ids])] : ids;
   audio.selection(entity(ids[0]));clearTarget();
   hud();
@@ -176,7 +216,12 @@ async function fieldOrder(action, details = {}) {
     tell(guards ? 'Guard duty is limited to the marked post radius.' : 'Select field units first.');
     return;
   }
-  if (await command({action, ids, ...details}) && guards) tell(plural(guards, 'guard') + ' stayed at their posts.');
+  const point=details.point || entity(details.target)?.pos;
+  const marker=point?{pos:point,at:performance.now()}:null;
+  if(marker)destination=marker;
+  const ok=await command({action, ids, ...details});
+  if(!ok && destination===marker)destination=null;
+  if (ok && guards) tell(plural(guards, 'guard') + ' stayed at their posts.');
 }
 
 async function controlGroup(slot, save) {
@@ -244,7 +289,7 @@ function updateContext() {
       (context.action==='sacrifice' && (post.type!=='unit'||post.owner!==session.me||!post.guardPost||post.guardPost!==context.post))) context = null;
   $('context').hidden = !context;
   if (!context) return;
-  const confirm = $('confirmOrder'), p = self();
+  const confirm = $('confirmOrder');
   $('cancelOrder').textContent=context.action==='inspect'?'Close':'Cancel';
   if(context.action==='sacrifice'){
     const value=post.paidCost ?? costs[post.slot], assigned=entity(post.guardPost);
@@ -264,14 +309,6 @@ function updateContext() {
     $('contextInfo').textContent = plural(count,'unit') + ' will defend the marked radius until this post falls. On station: '+guardBonuses(post)+'.';
     confirm.textContent = 'Commit guards';
     confirm.disabled = !count;
-  } else {
-    const occupied = !!(post.claimed || post.builder);
-    $('contextTitle').textContent = 'Mana fountain';
-    const buildFree = p.mana.constructionAllowance - p.mana.constructionReserved;
-    $('contextInfo').textContent = 'Reserve ' + balance.constructionMana + ' mana/s from the city’s construction allowance for ' +
-      balance.buildSeconds + 's. Completion adds +' + balance.conduitIncome + ' mana/s for your army. Your commander moves into range to build.';
-    confirm.textContent = occupied ? 'Site claimed' : buildFree < balance.constructionMana ? 'Construction mana in use' : 'Build conduit';
-    confirm.disabled = occupied || !hero() || buildFree < balance.constructionMana;
   }
 }
 
@@ -286,7 +323,7 @@ function hint(p, commander) {
     return 'Building conduit · ' + Math.max(0,(site?.finishAt ?? state.time) - state.time).toFixed(1) + 's';
   }
   if (commander?.buildTarget) return 'Commander en route to the fountain.';
-  if (p.respawn > state.time) return 'Commander returns in ' + Math.ceil(p.respawn-state.time) + 's.';
+  if (!commander) return '';
   if (state.time < 120 && !p.harvested) return state.entities.some(e=>e.type==='soul') ?
     'Select a courier and click a soul bundle to collect it.' : 'Left-click a creature to hunt with your commander.';
   return '';
@@ -300,8 +337,14 @@ function hud() {
   const p = self();
   if (!p || !matched) return;
   const city = own().find(e => e.type === 'city'), commander = hero(), mana = p.mana;
+  $('cityPanel').hidden=!(citySelected&&city&&p.alive);
+  $('commanderPanel').hidden=!(p.alive&&commander&&selected.includes(commander.id));
+  $('respawnNotice').textContent=p.alive&&!commander&&p.respawn?'Commander slain · Respawning in '+Math.max(0,Math.ceil(p.respawn-state.time))+'s':commander&&state.time<returnedUntil?'Commander has returned':'';
+  $('summonNotice').textContent=state.time<summonUntil?summonMessage:'';
   $('identity').textContent = p.name + ' · ' + p.race; $('identity').style.color = p.color;
   $('health').value = city?.hp || 0; $('health').title = Math.ceil(city?.hp || 0) + ' / 460';
+  $('scrollSouls').textContent=String(p.souls);
+  $('scrollMana').textContent='+'+mana.income+'/s';
   $('souls').textContent = p.souls; $('pop').textContent = p.pop + '/' + cap;
   $('transit').textContent=own().reduce((sum,e)=>sum+(e.cargo?.value||0),0);
   const receipt=p.lastDelivery;
@@ -352,12 +395,14 @@ function hud() {
 }
 
 function ability() {
+  if(!selected.includes(hero()?.id)){tell('Select your commander to use a skill.');return;}
   if ($('ability').disabled) {tell(hero() ? 'Skill is cooling down.' : 'Awaiting commander respawn.');return;}
   clearTarget();
   if (self().race === 'Dragons') {mode='ability';hud();}
   else command({action:'ability'});
 }
 function recall() {
+  if(!selected.includes(hero()?.id)){tell('Select your commander to recall.');return;}
   const reason = recallReason(self(),hero());
   if (reason) {tell('Recall · ' + reason);return;}
   clearTarget();command({action:'recall'});
@@ -381,8 +426,12 @@ for(const action of ['deliver','dropCargo'])$(action).onclick=()=>{
 };
 $('army').onclick=()=>choose('army');
 $('hero').onclick=()=>choose('hero');
-$('home').onclick=()=>planet.focus(self()?.home);
-$('alert').onclick=()=>{if(self()?.alert)planet.focus(self().home);};
+function focusCity(){
+  const city=own().find(e=>e.type==='city');if(!city)return;
+  selected=[];citySelected=true;clearTarget();planet.focus(city.pos);hud();
+}
+$('home').onclick=focusCity;
+$('alert').onclick=()=>{if(!$('alert').hidden)focusCity();};
 $('confirmOrder').onclick=async()=>{
   if (!context) return;
   const {action,target}=context;
@@ -412,6 +461,11 @@ function quality(){planet.setQuality(low?'low':'normal');$('quality').textConten
 quality();
 $('quality').onclick=()=>{low=!low;localStorage.setItem('pray-quality',low?'low':'normal');quality();};
 function audioControls(){
+ for(const id of ['menu-music-toggle','match-music-toggle']){
+  const button=$(id);button.textContent=audio.settings.musicMuted?'Unmute music':'Mute music';
+  button.setAttribute('aria-pressed',String(audio.settings.musicMuted));
+  button.onclick=()=>{audio.set('musicMuted',!audio.settings.musicMuted);audio.unlock();audioControls();};
+ }
  for(const prefix of ['','guide-']){
   const mute=$(prefix+'mute');
   mute.textContent='Sound · '+(audio.settings.muted?'Muted':'On');
@@ -436,7 +490,7 @@ window.addEventListener('keydown',e=>{
     c:()=>choose('hero'), h:()=>$('home').click(), e:ability, q:recall,
     f:()=>fieldOrder('follow'), g:targetGuard, s:()=>fieldOrder('hold'),
     a:()=>{clearTarget();mode='attackMove';toastUntil=0;hud();},
-    ' ':()=>$('alert').click(), escape:()=>{clearTarget();hud();}
+    ' ':()=>$('alert').click(), escape:()=>{if(mode||context){clearTarget();hud();}else changeSelection([],false);}
   };
   if(Object.hasOwn(keys,key)){e.preventDefault();keys[key]();}
 });
@@ -502,7 +556,7 @@ function paintHover() {
   hoverCourier=choice?.courier?.id;
   canvas.dataset.action=choice?.action||'';
   tip.hidden=!choice;
-  if(!choice)return;
+  if(!choice){if(!pick&&!d.add)changeSelection([],false);return;}
   tip.textContent=choice.label;tip.dataset.action=choice.action;
   tip.style.left=Math.max(4,Math.min(lastPointer.x+15,window.innerWidth-tip.offsetWidth-8))+'px';
   tip.style.top=Math.max(4,Math.min(lastPointer.y+17,window.innerHeight-tip.offsetHeight-8))+'px';
@@ -554,14 +608,23 @@ canvas.onpointerup=e=>{
   const choice=intent(pick,d.add);
   if(!choice)return;
   const {action,label,target,point}=choice;
-  if(action==='blocked'){tell(label);return;}
+  if(action==='blocked'){if(citySelected&&!mode){citySelected=false;clearTarget();}tell(label);return;}
   if(action==='select'){changeSelection([target.id],d.add);return;}
   if(action==='inspect'){
-    if(guardPost(target)){selected=[];structureContext('inspect',target);}
-    else {audio.selection(target);tell(label);}
+    if(guardPost(target)){selected=[];citySelected=target.type==='city';structureContext('inspect',target);}
+    else {changeSelection([],false);audio.selection(target);tell(label);}
     return;
   }
-  if(action==='build'||action==='guard'){structureContext(action,target);return;}
+  if(action==='build'){
+    if(!hero()){tell('Commander awaiting respawn');return;}
+    if(hero().buildTarget===target.id || (pendingBuild?.id===target.id && (pendingBuild.waiting || performance.now()-pendingBuild.at<800)))return;
+    clearTarget();
+    const marker={id:target.id,pos:target.pos,at:performance.now(),waiting:true};
+    pendingBuild=marker;
+    command({action,target:target.id}).then(ok=>{marker.waiting=false;if(!ok&&pendingBuild===marker)pendingBuild=null;});
+    hud();return;
+  }
+  if(action==='guard'){structureContext(action,target);return;}
   clearTarget();hud();
   if(action==='harvest'){command({action,target:target.id,ids:[...selected]});return;}
   if(action==='ability'){command({action,point});return;}
@@ -575,15 +638,26 @@ function frame(now){
   if(document.hidden || now-lastDraw<(matched?(low?32:15):65))return;
   lastDraw=now;
   if(!matched){planet.draw(showcase,null,[]);return;}
-  const f=Math.min(1,(now-received)/200);
+  const f=Math.min(1,Math.max(0,(now-received)/stepMs));
   const entities=state.entities.map(e=>{
-    const old=previous.get(e.id);
-    if (!old || dist(old,e.pos)>.4) return e;
-    return {...e,pos:norm(e.pos.map((n,i)=>old[i]*(1-f)+n*f))};
+    const old=motionStart.get(e.id) || previous.get(e.id);
+    if (f>=1 || !old || old.arrivalAt!==e.arrivalAt || !['unit','champion','mob'].includes(e.type) || dist(old.pos,e.pos)>.4) return e;
+    let heading=e.heading;
+    if(old.heading&&heading){
+      const a=old.heading,b=heading,p=e.pos;
+      const side=[p[1]*a[2]-p[2]*a[1],p[2]*a[0]-p[0]*a[2],p[0]*a[1]-p[1]*a[0]];
+      const angle=Math.atan2(side.reduce((v,x,i)=>v+x*b[i],0),a.reduce((v,x,i)=>v+x*b[i],0))*f;
+      heading=a.map((x,i)=>x*Math.cos(angle)+side[i]*Math.sin(angle));
+    }
+    const walkDistance=(old.walkDistance||0)*(1-f)+(e.walkDistance||0)*f;
+    return {...e,heading,walkDistance,pos:norm(e.pos.map((n,i)=>old.pos[i]*(1-f)+n*f))};
   });
-  const time = state.phase === 'playing' ? state.time + Math.min((now - received)/1000,.2) : state.time;
-  const drawingSelection=context?.action==='inspect'?[...selected,context.target]:selected;
+  drawn=entities;
+  const time = visualTime = state.phase === 'playing' ? visualStart+(state.time-visualStart)*f : state.time;
+  const drawingSelection=context?.action==='inspect'?[...selected,context.target]:citySelected?[own().find(e=>e.type==='city')?.id]:selected;
   planet.draw({...state,entities,time},session.me,drawingSelection);
+  if(destination&&now-destination.at<600)planet.drawRange(destination.pos,.035,'#faf0bc');
+  if(pendingBuild&&now-pendingBuild.at<800)planet.drawRange(pendingBuild.pos,.045,'#abedd9');
   if(hoverCourier){
     const courier=entities.find(e=>e.id===hoverCourier);
     if(courier)planet.drawRange(courier.pos,.055,'#b9f5df');

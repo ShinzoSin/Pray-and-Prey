@@ -34,7 +34,11 @@ state.time=8;audio.update(state,owner.id,planet);assert.equal(audio.mood,'tavern
 state.time=15;state.strikes=[{id:2,owner:'other',victim:'third',time:15}];audio.update(state,owner.id,planet);assert.equal(audio.mood,'frontier');
 assert.ok(cueNames.includes('Werewolf')&&cueNames.includes('Ancient')&&cueNames.includes('Grazer'));
 for(const [race,roster] of Object.entries(factions))for(const name of [race,...roster.slice(1)])assert.ok(cueNames.includes(name));
-for(const name of ['music-frontier','music-tavern','music-danger','creature-bank']){
+for(const mood of ['frontier','tavern','danger']){
+ const mp3=readFileSync(new URL('./dist/music-'+mood+'.mp3',import.meta.url));
+ assert.ok(mp3.length>40000 && (mp3.toString('ascii',0,3)==='ID3'||(mp3[0]===255&&(mp3[1]&224)===224)));
+}
+{const name='creature-bank';
  const wav=readFileSync(new URL('./dist/'+name+'.wav',import.meta.url));assert.equal(wav.toString('ascii',8,12),'WAVE');assert.ok(wav.length>40000);
 }
 console.log('Permanent wildlife depletion, persisted cleared marker, cue coverage, adaptive music priorities and duplicate strike handling passed');

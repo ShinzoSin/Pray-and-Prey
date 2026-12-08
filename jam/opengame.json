@@ -1,0 +1,14 @@
+{
+  "$schema": "https://opengame.io/schema/opengame.json",
+  "title": "Pray and Prey",
+  "tagline": "auto",
+  "description": "Lead one of five races in a real-time battle across a tiny planet. Gather souls, claim mana fountains and defend the last city standing.",
+  "genre": "strategy",
+  "kind": "game",
+  "controls": "auto",
+  "players": {
+    "mode": "online",
+    "min": 1,
+    "max": 5
+  }
+}

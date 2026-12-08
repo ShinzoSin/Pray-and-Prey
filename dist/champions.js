@@ -114,6 +114,16 @@ export function paintChampion(ctx,race,color,options={}){
       }
       posedVertex=[x,y+.065*Math.abs(Math.sin(phase)),z];
     }
+    if(race!=='Shapeshifters'&&!active&&stride>=0){
+      let [x,y,z]=posedVertex;const wave=Math.sin(stride*Math.PI*2);
+      const horse=race==='Humans',dragon=race==='Dragons';
+      const leg=horse?bone.endsWith('leg'):dragon?bone==='legs':y<(race==='Gnomes'?.5:1);
+      if(leg){const swing=wave*Math.sign(x)*(horse&&bone==='hindleg'||dragon&&z<0?-1:1);
+        const weight=clamp(1-y/(horse?1.21:dragon?1:race==='Gnomes'?.50:1));
+        z+=swing*weight*.46;y+=Math.max(0,swing)*weight*.18;}
+      if(dragon&&bone==='wing')y+=wave*.44*Math.max(0,Math.abs(x)-.42);
+      posedVertex=[x,y+.065*Math.abs(wave),z];
+    }
     const point=project(posedVertex);
     projected.set(v,{bone,point});
     return point;
@@ -189,9 +199,10 @@ function ensureAtlas(){
 export function drawBattleChampion(ctx,e,color,time){
   const elapsed=Number.isFinite(e.castAt)?time-e.castAt:-1;
   const frame=elapsed>=0&&elapsed<skillDuration?Math.floor(elapsed*12):-1;
-  const running=e.kind==='Shapeshifters'&&frame<0&&Number.isFinite(e.lastMove)&&time-e.lastMove<.3;
-  const stride=running?Math.floor(time*(e.guard?10:15))%8:-1;
-  const key=[e.kind,color,Boolean(e.guard),frame,stride].join('/');
+  const running=frame<0&&e.walkAt!=null&&time-e.walkAt<.35;
+  const stride=running?Math.floor((e.walkDistance||0)*110+(parseInt(String(e.id).slice(1),10)||0))%8:-1;
+  const turn=e.renderTurn??2;
+  const key=[e.kind,color,Boolean(e.guard),frame,stride,turn].join('/');
   if(!meshCache.get(e.kind)?.mesh){loadChampion(e.kind).catch(()=>{});return;}
   ensureAtlas();
   const fit=championFrame(e.kind,frameWidth,frameHeight);
@@ -205,7 +216,7 @@ export function drawBattleChampion(ctx,e,color,time){
     const x=slot%columns*frameWidth,y=Math.floor(slot/columns)*frameHeight;
     atlasContext.clearRect(x,y,frameWidth,frameHeight);
     atlasContext.save();atlasContext.translate(x+fit.x,y+fit.y);
-    paintChampion(atlasContext,e.kind,color,{yaw:.91,scale:fit.scale,guard:e.guard,elapsed:frame/12,stride:stride/8});
+    paintChampion(atlasContext,e.kind,color,{yaw:turn*Math.PI/8,scale:fit.scale,guard:e.guard,elapsed:frame/12,stride:stride/8});
     atlasContext.restore();
   }else frames.delete(key);
   frames.set(key,slot);

@@ -36,7 +36,7 @@ function crest(faction) {
   return `<svg class="lb-crest" viewBox="0 0 96 96" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path opacity=".33" d="m48 8 29 15v28c-2 16-13 25-29 35-16-10-27-19-29-35V23z"/><path opacity=".52" d="m48 13 25 13v24c-2 14-11 22-25 31-14-9-23-17-25-31V26z"/>${faction.art}</svg>`;
 }
 
-const brand = '<img src="/game-logo.png" alt="Pray and Prey" width="640" height="213">';
+const brand = '<img src="./game-logo.png" alt="Pray and Prey" width="640" height="213">';
 
 function getSaved(key) {
   try { return localStorage.getItem(key) || ""; } catch { return ""; }
@@ -63,7 +63,7 @@ export function mountLobby(root, actions) {
     <div class="lb-wrap">
       <header class="lb-header">
         <div class="lb-brand">${brand}</div>
-        <button class="lb-guide-button" type="button"><span aria-hidden="true">?</span> Field guide</button>
+        <div class="lb-header-actions"><button type="button" class="lb-music" id="menu-music-toggle">Mute music</button><button class="lb-guide-button" type="button"><span aria-hidden="true">?</span> Field guide</button></div>
       </header>
       <main class="lb-pick">
         <section class="lb-hero" aria-live="polite">
@@ -78,22 +78,22 @@ export function mountLobby(root, actions) {
           <form class="lb-enter">
             <label class="lb-field">Player name<input name="name" placeholder="Commander" maxlength="22" autocomplete="nickname"></label>
             <label class="lb-field">Lobby<select name="mode"><option value="public">Public matchmaking</option><option value="private">Create private lobby</option><option value="join">Join by code</option></select></label>
-            <label class="lb-field lb-code" hidden>Room code<input name="code" maxlength="16" autocapitalize="characters" autocomplete="off" placeholder="Invite code"></label>
+            <label class="lb-field lb-code" hidden>Lobby code<input name="code" maxlength="16" autocapitalize="characters" autocomplete="off" placeholder="Lobby code" aria-describedby="lb-mode-help"></label>
             <div class="lb-play"><button type="submit" class="lb-primary">Enter lobby</button><button class="lb-practice" type="button">Practice vs bots</button></div>
-          </form>
+          </form><p class="lb-mode-help" id="lb-mode-help" hidden></p>
         </div>
       </main>
       <section class="lb-room" hidden>
         <div class="lb-kicker"><b></b> Match lobby</div><h1>Ready room</h1>
-        <p class="lb-room-info"></p><ul class="lb-roster"></ul>
-        <div class="lb-room-actions"><button class="lb-primary lb-ready">Ready up</button><button class="lb-secondary lb-invite">Copy invite link</button><button class="lb-subtle lb-leave">Leave</button></div>
+        <section class="lb-sharing" hidden><span>Lobby code</span><strong class="lb-room-code"></strong><p>Send the link to a friend, or ask them to choose Join by code and enter this code.</p><div class="lb-room-actions lb-copy-actions"><button class="lb-secondary lb-copy">Copy code</button><button class="lb-secondary lb-invite">Copy invite link</button></div><p class="lb-network" hidden>Friends on your Wi-Fi should open the host’s LAN address, then enter this code. A localhost invite link only works on this computer.</p><span class="lb-copy-status" role="status"></span></section><p class="lb-room-info"></p><ul class="lb-roster"></ul>
+        <div class="lb-room-actions"><button class="lb-primary lb-ready">Ready up</button><button class="lb-subtle lb-leave">Leave</button></div>
       </section>
       <p class="lb-error" role="status" hidden></p>
     </div>
     <dialog class="lb-guide"><div class="lb-guide-top"><span class="lb-kicker">Field guide</span><button type="button" class="lb-close" aria-label="Close field guide">×</button></div><h2>Last city standing</h2>
       <p>Hunt neutral creatures with your commander, harvest their souls, and summon reinforcements near the commander. Forty animals inhabit each planet. Cleared herds stay gone. Every planet has twenty mana sources including the capitals. Explore beyond your first fountain to support a larger army.</p>
       <dl>
-        <dt>Scout</dt><dd>Right-drag to rotate the planet. Your commander, army, and structures reveal nearby enemies.</dd>
+        <dt>Private multiplayer</dt><dd>The host chooses Create private lobby and shares the lobby code. Friends open the same game server, choose Join by code, and enter it.</dd><dt>Scout</dt><dd>Right-drag to rotate the planet. Your commander, army, and structures reveal nearby enemies.</dd>
         <dt>Listen</dt><dd>Alt-click a creature to inspect it. Local combat, construction and peaceful exploration change the instrumental score.</dd><dt>Collect souls</dt><dd>Defeated creatures leave neutral souls. A fallen summoned unit drops the souls its owner paid for it. Select a commander or unit and click a bundle to collect it. The number shows its value, and a crest identifies the original owner.</dd>
         <dt>Deliver cargo</dt><dd>Friendly and neutral souls enter your treasury on pickup. Enemy souls travel as cargo until the carrier reaches your surviving home city. A hit from a rival player knocks the bundle loose. Select the carrier to drop it voluntarily or resume an interrupted delivery.</dd>
         <dt>Guard a structure</dt><dd>Press G with field units selected and choose your city or conduit. Guard duty is permanent while the post stands. Guards gain defensive bonuses at their post and accept local orders and nearby pickups inside its range. A city guard can deliver cargo at home.</dd>
@@ -143,6 +143,8 @@ export function mountLobby(root, actions) {
     mode = value;
     form.elements.mode.value = mode;
     $(".lb-code").hidden = mode !== "join";
+    $(".lb-mode-help").hidden=mode==="public";
+    $(".lb-mode-help").textContent=mode==="private"?"Create a lobby to get a code you can share.":"Ask the host for the code shown in their private lobby.";
     form.elements.code.required = mode === "join";
     $(".lb-play .lb-primary").textContent = {public:"Enter lobby",private:"Create lobby",join:"Join lobby"}[mode];
     error("");
@@ -173,7 +175,16 @@ export function mountLobby(root, actions) {
   form.addEventListener("submit", event => { event.preventDefault(); enter(mode); });
   $(".lb-practice").addEventListener("click", () => enter("practice"));
   $(".lb-ready").addEventListener("click", () => actions.ready());
-  $(".lb-invite").addEventListener("click", () => actions.invite());
+  async function copy(link){
+    const code=$(".lb-room-code").textContent,url=new URL(globalThis.PRAY_NETWORK?.playUrl || location.href);
+    url.search="";url.hash="";url.searchParams.set("room",code);
+    const value=link?url.href:code;
+    try{await navigator.clipboard.writeText(value);$(".lb-copy-status").textContent=link?"Invite link copied":"Code copied";}
+    catch{$(".lb-copy-status").textContent="Select and copy: "+value;}
+  }
+  $(".lb-invite").addEventListener("click",()=>copy(true));
+  $(".lb-copy").addEventListener("click",()=>copy(false));
+  $(".lb-network").hidden=!["localhost","127.0.0.1","[::1]"].includes(location.hostname);
   $(".lb-leave").addEventListener("click", () => actions.leave());
   $(".lb-guide-button").addEventListener("click", () => dialog.showModal());
   $(".lb-close").addEventListener("click", () => dialog.close());
@@ -182,10 +193,13 @@ export function mountLobby(root, actions) {
   function update(room, me) {
     $(".lb-pick").hidden = !!room;
     $(".lb-room").hidden = !room;
-    if (!room) return;
+    if (!room){$(".lb-copy-status").textContent="";return;}
+    $(".lb-sharing").hidden=!!room.public;
+    $(".lb-copy-actions").hidden=room.players.length>=5;
+    if($(".lb-room-code").textContent!==room.code)$(".lb-room-code").textContent=room.code;
     const meId = me?.id ?? me;
     const ready = room.players.filter(player => player.ready).length;
-    $(".lb-room-info").textContent = `Room ${room.code}  ·  ${room.players.length}/5 players  ·  ${ready} ready`;
+    $(".lb-room-info").textContent = `${room.players.length}/5 players  ·  ${ready} ready`;
     const rows = room.players.map(player => {
       const row = element("li", "lb-player", "");
       row.style.borderLeft = "3px solid " + player.color;

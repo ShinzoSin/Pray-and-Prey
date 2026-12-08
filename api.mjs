@@ -1,6 +1,6 @@
 import {start,tick,order,view,factions,configureBots} from './dist/sim.mjs';
-import {botPermission,botOpponent} from './bot-policy.mjs';
-configureBots(botPermission,botOpponent);
+import {botPermission,botOpponent,detectContacts,recordHostility} from './bot-policy.mjs';
+configureBots(botPermission,botOpponent,detectContacts,recordHostility);
 const palette=['#efc576','#82d8e8','#ec839c','#9caaef','#9ccc7f'];
 const json=(data,status=200)=>Response.json(data,{status,headers:{'cache-control':'no-store'}});
 const fail=(msg,status=400)=>{throw Object.assign(new Error(msg),{status})};
@@ -20,9 +20,10 @@ export async function api(request,store){
  const enter=path==='enter',token=request.headers.get('authorization')?.replace(/^Bearer /,'')||'';
  const now=Date.now();let code=token.split('.')[0];
  if(enter){if(!Object.hasOwn(factions,body.race)||!['join','private','public','practice'].includes(body.mode))fail('Choose a race and a valid lobby.');
- code=body.mode==='join'?String(body.code).trim().toUpperCase():body.mode==='public'?await store.find():null;
+ code=body.mode==='join'?String(body.code).trim().toUpperCase():null;
  }else if(!token.includes('.'))fail('Session expired.',401);
  for(let retry=0;retry<12;retry++){
+ if(enter&&body.mode==='public'&&!code)code=await store.find();
  let rec=code?await store.get(code):null;
  if(!rec&&!enter)fail('Session expired.',401);
  if(enter&&body.mode==='join'&&!rec)fail('No lobby with that code.',404);
@@ -30,7 +31,7 @@ export async function api(request,store){
  const r=rec.room;let result; const before=r.last;
  advance(r,now);
  if(enter){
- if(r.phase!=='lobby'||r.players.length>=5){if(body.mode==='public'){code=null;continue}fail('This lobby has already launched or is full.');}
+ if(r.phase!=='lobby'||r.players.length>=5){if(body.mode==='public'){code=null;continue}fail(r.phase==='lobby'?'This lobby is full.':'This match has already started.');}
  const me=crypto.randomUUID().slice(0,8),key=r.code+'.'+crypto.randomUUID();
  r.seats[key]=me;r.players.push({id:me,name:String(body.name||'Wanderer').trim().slice(0,24)||'Wanderer',race:body.race,color:palette.find(c=>!r.players.some(p=>p.color===c)),ready:false});
  if(body.mode==='practice'){r.players[0].ready=true;r.players.push({id:'rival',name:'The Wanderer',race:body.race==='Dragons'?'Gnomes':'Dragons',color:palette[1],bot:true,ready:true});start(r);}
@@ -47,6 +48,7 @@ export async function api(request,store){
  if(path==='state'&&(r.phase==='lobby'||before===r.last))return json(result);
  }
  if(await store.save(r,rec.rev))return json(result);
+ if(enter&&rec.rev===-1)code=null;
  }
  return json({error:'World is busy. Try again.'},503);
  }catch(err){return json({error:err.status?err.message:'Unable to process request.'},err.status||500);}
@@ -54,5 +56,5 @@ export async function api(request,store){
 export function memoryStore(){const rooms=new Map();return {
  async find(){return [...rooms.values()].find(s=>s.room.public&&s.room.phase==='lobby'&&s.room.players.length&&s.room.players.length<5)?.room.code},
  async get(code){return structuredClone(rooms.get(code))},
- async save(room,rev){if((rooms.get(room.code)?.rev??-1)!==rev)return false;rooms.set(room.code,{room,rev:rev+1});for(const [key,item] of rooms)if(item.room.last<Date.now()-86400000)rooms.delete(key);return true;}
+ async save(room,rev){if(rev===-1&&room.public&&[...rooms.values()].some(s=>s.room.public&&s.room.phase==='lobby'&&s.room.players.length>0&&s.room.players.length<5))return false;if((rooms.get(room.code)?.rev??-1)!==rev)return false;rooms.set(room.code,{room,rev:rev+1});for(const [key,item] of rooms)if(item.room.last<Date.now()-86400000)rooms.delete(key);return true;}
 };}

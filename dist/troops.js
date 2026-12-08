@@ -13,7 +13,7 @@ function beast(m,width,height,length,skin){
  gem(m,[0,height,0],[width,height*.60,length],skin);
  for(const s of [-1,1])for(const z of [-.59,.59])rod(m,[s*width*.70,height,z*length],[s*width,.04,z*length+.08],width*.31,skin,.12);
 }
-function wheel(m,x,z,r){rod(m,[x-.10,r,z],[x+.10,r,z],r,dark);gem(m,[x,r,z],[.13,r*.49,r*.49],brass);}
+function wheel(m,x,z,r){m.spar([x-.10,r,z],[x+.10,r,z],r,r,dark,'wheel',7);m.gem([x+Math.sign(x)*.10,r,z],[.06,r*.75,r*.18],brass,5,'wheel');}
 function wheels(m,width,length,r){for(const x of [-width,width])for(const z of [-length,length])wheel(m,x,z,r);}
 function wings(m,span,height){
  for(const s of [-1,1]){
@@ -23,6 +23,8 @@ function wings(m,span,height){
  }
 }
 export const troopModels={
+ Grazer(m){beast(m,.35,.62,.72,'#ba9c77');rod(m,[0,.65,.42],[0,1.05,.7],.17,'#ad8b66');gem(m,[0,1.1,.76],[.21,.18,.28],bone);for(const s of [-1,1])horn(m,[s*.12,1.19,.71],[s*.26,1.55,.50],.06);},
+ Ancient(m){beast(m,.66,.76,.84,'#707973');gem(m,[0,1.02,0],[.74,.45,.83],'#999988');gem(m,[0,.87,.8],[.42,.33,.40],'#888c79');horn(m,[0,1,.97],[0,1.60,1.13],.17,brass);},
  Warden(m){body(m,1.55,steel);m.plate([[-.84,1.52],[.15,1.6],[.17,.71],[-.35,.32],[-.83,.73]],.52,.13,'team');horn(m,[.48,.60,.13],[.53,1.86,.22],.12,steel);},
  Longbow(m){body(m,1.65,'team');m.rings([0,1.68,0],[[0,.33,.33],[.39,.04,.07,-.12]],hide,5);
   const bow=[[.38,.11,.40],[.65,.58,.54],[.74,1.18,.62],[.65,1.67,.54],[.36,2.15,.39]];
@@ -52,10 +54,24 @@ export const troopModels={
 // Store model geometry once per type; team variants share the same projected faces.
 const poses=new Map(),tiles=new Map(),size=96,columns=10,capacity=80;
 let sheet,paint;
-function project(kind){
- const mesh=new Mesh();troopModels[kind](mesh);
- return mesh.faces.map(({verts,color})=>{
-  const points=verts.map(([x,y,z])=>[.78*x+.63*z,-.95*y+.30*(.78*z-.63*x),.93*(.78*z-.63*x)+.34*y]);
+function project(kind,yaw,phase){
+ if(!poses.has(kind)){const mesh=new Mesh();troopModels[kind](mesh);poses.set(kind,mesh);}
+ const cy=Math.cos(yaw),sy=Math.sin(yaw),wave=Math.sin(phase);
+ const cart=['Ram','Rivet Scout','Mortar Cart'].includes(kind);
+ const quad=['Grazer','Ancient','Drakeguard','Cinder Drake','Prowler','Barkhide'].includes(kind);
+ return poses.get(kind).faces.map(({verts,color,bone})=>{
+  const points=verts.map(([x,y,z])=>{
+   if(phase>=0){
+    if(bone==='wheel'){
+     const r=kind==='Ram'?.30:kind==='Mortar Cart'?.38:.24,axle=Math.sign(z)*(kind==='Ram'?.69:kind==='Mortar Cart'?.52:.5);
+     const h=y-r,d=z-axle;y=r+h*Math.cos(phase)-d*wave;z=axle+d*Math.cos(phase)+h*wave;
+    }else if(kind==='Emberwing'){y+=wave*Math.max(0,Math.abs(x)-.25)*.55+.09*wave;}
+    else if(!cart){const weight=Math.max(0,1-y/(quad?.72:.85));
+     const step=wave*Math.sign(x)*(quad?Math.sign(z):1);
+     z+=step*weight*.34;y+=Math.max(0,step)*weight*.16+.045*Math.abs(wave);}
+   }
+   const front=z*cy-x*sy;return [x*cy+z*sy,-.95*y+.30*front,.95*front+.30*y];
+  });
   const [a,b,c]=points,ux=b[0]-a[0],uy=b[1]-a[1],uz=b[2]-a[2],vx=c[0]-a[0],vy=c[1]-a[1],vz=c[2]-a[2];
   const nx=uy*vz-uz*vy,ny=uz*vx-ux*vz,nz=ux*vy-uy*vx;
   const light=.83+.24*Math.sign(nz||1)*(-.42*nx-.69*ny+.47*nz)/(Math.hypot(nx,ny,nz)||1);
@@ -66,15 +82,16 @@ export function drawTroop(ctx,e,color,time){
  if(!Object.hasOwn(troopModels,e.kind))return false;
  if(!sheet){sheet=document.createElement('canvas');sheet.width=columns*size;sheet.height=capacity/columns*size;
   paint=sheet.getContext('2d');sheet.addEventListener('contextrestored',()=>tiles.clear());}
- const key=e.kind+'/'+color;
+ const turn=e.renderTurn??2;
+ const phase=e.walkAt!=null&&time-e.walkAt<.35?Math.floor((e.walkDistance||0)*95+(parseInt(String(e.id).slice(1),10)||0))%6:-1;
+ const key=[e.kind,color,turn,phase].join('/');
  let slot=tiles.get(key);
  if(slot===undefined){
   if(tiles.size===capacity)tiles.delete(tiles.keys().next().value);
   const occupied=new Set(tiles.values());slot=0;while(occupied.has(slot))slot++;
   const x=(slot%columns)*size,y=Math.floor(slot/columns)*size;
   paint.clearRect(x,y,size,size);paint.save();paint.translate(x+48,y+72);paint.scale(29,29);
-  if(!poses.has(e.kind))poses.set(e.kind,project(e.kind));
-  for(const face of poses.get(e.kind)){
+  for(const face of project(e.kind,turn*Math.PI/8,phase<0?-1:phase*Math.PI/3)){
    const base=parseInt((face.color==='team'?color:face.color).slice(1),16);
    const rgb=[16,8,0].map(shift=>Math.min(255,Math.round(((base>>shift)&255)*face.light)));
    paint.fillStyle='rgb('+rgb.join(',')+')';paint.beginPath();
@@ -82,7 +99,5 @@ export function drawTroop(ctx,e,color,time){
   }
   paint.restore();tiles.set(key,slot);
  }
- const moving=time-e.lastMove<.25,phase=time*9+e.pos[0]*11;
- const lift=moving?Math.abs(Math.sin(phase))*(e.kind==='Emberwing'?1.9:.65):0;
- ctx.drawImage(sheet,slot%columns*size,Math.floor(slot/columns)*size,size,size,-16,-24-lift,32,32);return true;
+ ctx.drawImage(sheet,slot%columns*size,Math.floor(slot/columns)*size,size,size,-16,-24,32,32);return true;
 }

@@ -221,8 +221,13 @@ export class Planet {
     this.cacheKey='';
   }
   setQuality(q) { this.quality=q; this.cacheKey=''; }
-  focus(p) { if (!p) return; this.lon=Math.atan2(p[0],p[2]); this.lat=Math.asin(clamp(p[1],-1,1)); this.refreshBasis(); }
-  rotate(dx,dy) { const r=this.r || 240; this.lon-=dx/r; this.lat=clamp(this.lat+dy/r,-Math.PI/2,Math.PI/2); this.refreshBasis(); }
+  focus(p) { this.focusMotion=null; if (!p) return; this.lon=Math.atan2(p[0],p[2]); this.lat=Math.asin(clamp(p[1],-1,1)); this.refreshBasis(); }
+  focusSmooth(p) {
+    if(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches){this.focus(p);return;}
+    const angle=Math.atan2(p[0],p[2])-this.lon;
+    this.focusMotion={start:performance.now(),lon:this.lon,lat:this.lat,dlon:Math.atan2(Math.sin(angle),Math.cos(angle)),dlat:Math.asin(clamp(p[1],-1,1))-this.lat};
+  }
+  rotate(dx,dy) { this.focusMotion=null; const r=this.r || 240; this.lon-=dx/r; this.lat=clamp(this.lat+dy/r,-Math.PI/2,Math.PI/2); this.refreshBasis(); }
   zoom(factor) { if (!(factor>0)) return; this.magnification=clamp(this.magnification*factor,.7,3.8); this.cacheKey=''; }
   screen(p) {
     const z=dot(p,this.forward);
@@ -251,6 +256,12 @@ export class Planet {
     this.lobby=lobby;
   }
   draw(state={},me,selectedIds=[]) {
+    const motion=this.focusMotion;
+    if(motion){
+      const t=clamp((performance.now()-motion.start)/420,0,1),ease=t*t*(3-2*t);
+      this.lon=motion.lon+motion.dlon*ease;this.lat=motion.lat+motion.dlat*ease;this.refreshBasis();
+      if(t===1)this.focusMotion=null;
+    }
     this.layout();
     const players=state.players || [];
     const signature=String(state.seed ?? 37)+'|'+players.length;
@@ -371,11 +382,24 @@ export class Planet {
       if(e.charge>state.time || e.shield>0 || e.frenzy>0){
         c.strokeStyle=e.shield>0?'#a9ddf0':'#ed966a';c.lineWidth=1.3;c.beginPath();c.arc(0,-4,10,0,TAU);c.stroke();
       }
+      const actor=e.type==='champion'||e.type==='unit'||e.type==='mob';
+      if(actor){
+        c.save();
+        // Lean the billboard's vertical axis toward the local surface normal at the limb.
+        const tilt=Math.atan2(dot(e.pos,this.right),1.18+dot(e.pos,this.up));
+        c.rotate(tilt);
+        const forward=e.heading||[0,0,1];
+        const dx=dot(forward,this.right),dy=-dot(forward,this.up);
+        const side=dx*Math.cos(tilt)+dy*Math.sin(tilt),front=dy*Math.cos(tilt)-dx*Math.sin(tilt);
+        const angle=Math.atan2(side,front/.30);
+        e.renderTurn=(Math.round(angle*8/Math.PI)+16)%16;
+      }
       if(e.type==='champion'){
         drawBattleChampion(c,e,color,state.time);
       }else if(cityType)city(c,String(player?.race).toLowerCase(),color);
       else if(e.type==='fountain'||e.type==='conduit')manaStructure(c,e.type==='conduit',color);
-      else if(e.type!=='unit'||!drawTroop(c,e,color,time))character(c,e,color,myId);
+      else if((e.type!=='unit'&&e.type!=='mob')||!drawTroop(c,e,color,time))character(c,e,color,myId);
+      if(actor)c.restore();
       if((cityType || e.type==='conduit') && player){
         const seat=players.findIndex(o=>o.id===e.owner);
         ownerCrest(c,13,-11,seat,color);

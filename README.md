@@ -40,9 +40,9 @@ Each summon spends souls and reserves 1, 2, or 3 mana/s according to its tier. R
 | F / G | Follow commander / select a city or conduit and confirm permanent guard duty |
 | A, then click / S | Attack-move / hold position |
 
-Recall channels for two seconds. Damage or a commander movement order interrupts it. A successful recall has a 60-second cooldown. A commander carrying souls must drop the bundle or deliver it before recalling. Loaded troops stay behind. Guards patrol within their post’s radius and automatically intercept attackers. Select a post to inspect its guards, or select a guard to see its post. Local move, hold and attack orders preserve the assignment. To replace a guard while the post stands, select it and confirm Sacrifice. Its soul bundle drops on the ground. Stationed city guards take 45% less damage and deal 50% more. Conduit guards take 28% less and deal 25% more. Losing a conduit releases surviving guards into field control.
+Recall channels for two seconds. Damage or a commander movement order interrupts it. The camera follows the commander on arrival. A successful recall has a 60-second cooldown. A commander carrying souls must drop the bundle or deliver it before recalling. Loaded troops stay behind. Guards patrol within their post’s radius and automatically intercept attackers. Select a post to inspect its guards, or select a guard to see its post. Local move, hold and attack orders preserve the assignment. To replace a guard while the post stands, select it and confirm Sacrifice. Its soul bundle drops on the ground. Stationed city guards take 45% less damage and deal 50% more. Conduit guards take 28% less and deal 25% more. Losing a conduit releases surviving guards into field control.
 
-Left-click land to move, a creature or enemy to attack, a soul to harvest, or a fountain to preview construction. Explicit skill and guard targeting takes priority. Water is impassable to every race, including Dragons. A shared 1,280-triangle globe mesh keeps every land tile connected. Units take land routes around bays. Cities, workshops, conduits, camps and reinforcements require dry sites. Recall can cross water to bring the field army home.
+Left-click land to move, a creature or enemy to attack, a soul to harvest, or an empty fountain to send the commander to build a conduit. Explicit skill and guard targeting takes priority. Water is impassable to every race, including Dragons. A shared 1,280-triangle globe mesh keeps every land tile connected. Units take land routes around bays. Cities, workshops, conduits, camps and reinforcements require dry sites. Recall can cross water to bring the field army home.
 
 At victory every connected player can inspect the standings until choosing to return or play again. Each row records living units and sources at elimination or victory, peaks, starting souls, neutral harvests, friendly recoveries, enemy deliveries, spending, balance, and accepted gameplay actions per active minute. The destroyed capital is excluded from the eliminated player's final source count. Surviving guards and conduits are counted before cleanup. A squad order counts once. Camera actions, control-group changes, rejected commands, duplicated requests and autonomous behavior add no actions.
 
@@ -50,9 +50,9 @@ Refresh the same tab to reconnect. The match menu includes sound, graphics, and 
 
 ## Sound and combat effects
 
-The first click or keypress enables audio. Music and Effects sliders and mute are available in the field guide and match options. The three original instrumental arrangements share a 20-second musical phrase. The tavern arrangement plays in the menu and during production, the frontier arrangement plays during exploration, and local battles bring in the danger arrangement. Alt-click a visible creature to inspect it and hear its acknowledgement.
+The first click or keypress enables audio. Music and Effects sliders and mute are available in the field guide and match options. Hearth and Map plays in the menu and during production. Mana at Dawn accompanies exploration, and local battles crossfade into Warning Call. The browser streams these MP3s on demand. Alt-click a visible creature to inspect it and hear its acknowledgement.
 
-Run `node generate-audio.mjs` to regenerate the three WAV loops and the indexed creature sound bank. Combat sounds and ink-style effects use the same numbered, visibility-filtered hit events.
+Run `node generate-audio.mjs` to regenerate the indexed creature sound bank. Combat sounds and ink-style effects use the same numbered, visibility-filtered hit events.
 
 ## Build and verification
 

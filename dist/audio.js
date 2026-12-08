@@ -2,33 +2,51 @@ import {cueNames,cueSlotSeconds} from './sound-index.js';
 
 export function createSoundscape(storage){
  const read=(key,initial)=>{const value=storage.getItem('pray-'+key);return value==null?initial:Math.max(0,Math.min(1,Number(value)||0));};
- const settings={music:read('music',.58),effects:read('effects',.76),muted:storage.getItem('pray-muted')==='true'};
+ const settings={music:read('music',.58),effects:read('effects',.76),musicMuted:storage.getItem('pray-musicMuted')==='true',muted:storage.getItem('pray-muted')==='true'};
  const tracks=new Map(),buffers=new Map();
- let ctx,music,effects,epoch=0,mood='tavern',workUntil=0,dangerUntil=0,lastStrike=0,voices=0;
+ let ctx,music,effects,active=null,mood='tavern',workUntil=0,dangerUntil=0,lastStrike=0,voices=0;
  function gain(node,value,seconds=.04){if(node)node.gain.setTargetAtTime(value,ctx.currentTime,seconds);}
- function levels(){gain(music,settings.muted?0:settings.music*.72);gain(effects,settings.muted?0:settings.effects);}
+ function levels(){gain(music,settings.muted||settings.musicMuted?0:settings.music*.72);gain(effects,settings.muted?0:settings.effects);}
  function set(key,value){settings[key]=value;storage.setItem('pray-'+key,String(value));levels();}
  function load(name){
-  if(!buffers.has(name))buffers.set(name,fetch('/'+name+'.wav').then(res=>{
+  if(!buffers.has(name))buffers.set(name,fetch('./'+name+'.wav').then(res=>{
    if(!res.ok)throw Error(name);return res.arrayBuffer();
   }).then(bytes=>ctx.decodeAudioData(bytes)).catch(err=>{buffers.delete(name);throw err;}));
   return buffers.get(name);
  }
- async function track(name){
-  if(!ctx||tracks.has(name))return;
-  tracks.set(name,null);
-  try{
-   const buffer=await load('music-'+name),source=ctx.createBufferSource(),level=ctx.createGain();
-   level.gain.value=0;level.connect(music);source.buffer=buffer;source.loop=true;source.connect(level);
-   source.start(0,(ctx.currentTime-epoch)%buffer.duration);tracks.set(name,level);
-   gain(level,name===mood?1:0,.45);
-   if(tracks.size===1)for(const cue of ['frontier','tavern','danger'])if(cue!==name)track(cue);
-  }catch{tracks.delete(name);}
+ function track(name){
+  if(!ctx)return;
+  let entry=tracks.get(name);
+  if(!entry){
+   const player=new Audio('./music-'+name+'.mp3');
+   player.loop=true;
+   const level=ctx.createGain();
+   level.gain.value=0;
+   ctx.createMediaElementSource(player).connect(level);
+   level.connect(music);
+   entry={player,level,starting:false,timer:null};
+   tracks.set(name,entry);
+  }
+  clearTimeout(entry.timer);
+  function crossfade(){
+   if(name!==mood){entry.player.pause();return;}
+   active=entry;
+   const fade=name==='danger'?.18:.58;
+   for(const [cue,other] of tracks){
+    clearTimeout(other.timer);
+    gain(other.level,cue===name?1:0,fade);
+    if(cue!==name)other.timer=setTimeout(()=>{if(mood!==cue)other.player.pause();},fade*5000);
+   }
+  }
+  if(entry.starting)return;
+  if(!entry.player.paused){if(active!==entry)crossfade();return;}
+  entry.starting=true;
+  entry.player.play().then(()=>{entry.starting=false;crossfade();}).catch(()=>{entry.starting=false;});
  }
  function unlock(){
   try{
    if(!ctx){ctx=new AudioContext();music=ctx.createGain();effects=ctx.createGain();
-    music.connect(ctx.destination);effects.connect(ctx.destination);epoch=ctx.currentTime;levels();}
+    music.connect(ctx.destination);effects.connect(ctx.destination);levels();}
    if(ctx.state==='suspended')ctx.resume().catch(()=>{});
    if(!settings.muted){track(mood);load('creature-bank').catch(()=>{});}
   }catch{/* Browsers without audio can still play the game. */}
@@ -37,7 +55,6 @@ export function createSoundscape(storage){
   if(next===mood)return;
   mood=next;if(!ctx)return;
   if(!settings.muted)track(next);
-  for(const [name,node] of tracks)gain(node,name===next?1:0,next==='danger'?.18:.58);
  }
  async function cue(kind,attack=false,volume=1){
   if(!ctx||ctx.state!=='running'||settings.muted||settings.effects<=0||voices>=12)return;

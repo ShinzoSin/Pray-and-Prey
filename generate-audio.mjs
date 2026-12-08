@@ -1,9 +1,8 @@
-// Offline render of the original score and one indexed bank of creature sounds.
+// Offline render of the indexed bank of creature sounds.
 import {writeFileSync} from 'node:fs';
-const rate=22050,beat=.625,bar=4*beat,tau=2*Math.PI;
+const rate=22050,tau=2*Math.PI;
 let seed=381;
 function random(){seed=(Math.imul(1664525,seed)+1013904223)>>>0;return seed/4294967296;}
-const hz=m=>440*2**((m-69)/12);
 function wav(name,samples){
  const data=Buffer.alloc(44+samples.length*2);
  data.write('RIFF');data.writeUInt32LE(data.length-8,4);data.write('WAVEfmt ',8);data.writeUInt32LE(16,16);
@@ -11,52 +10,6 @@ function wav(name,samples){
  data.writeUInt16LE(2,32);data.writeUInt16LE(16,34);data.write('data',36);data.writeUInt32LE(data.length-44,40);
  for(let i=0;i<samples.length;i++)data.writeInt16LE(Math.round(30000*Math.tanh(samples[i]*1.35)),44+i*2);
  writeFileSync(new URL('./dist/'+name,import.meta.url),data);
-}
-function instrument(track,onset,duration,midi,gain,voice){
- const length=Math.floor(duration*rate),start=Math.round(onset*rate),frequency=hz(midi);
- let phase=0,breath=0;
- for(let i=0;i<length;i++){
-  const t=i/rate,life=t/duration;
-  breath=.80*breath+.20*(random()*2-1);
-  const pitch=voice==='drum'?1+1.8*Math.exp(-t*32):1+(voice==='fiddle'||voice==='flute'?.004*Math.sin(31*t):0);
-  phase+=tau*frequency*pitch/rate;
-  const attack=voice==='strings'?.24:voice==='flute'?.095:voice==='fiddle'?.055:.006;
-  let env=Math.min(1,t/attack)*Math.min(1,(duration-t)/(voice==='strings'?.28:.065));
-  let wave=Math.sin(phase);
-  if(voice==='lute'||voice==='bass'){env*=Math.exp(-t*(voice==='lute'?3.4:2.2));wave+=.46*Math.sin(2*phase)*Math.exp(-t*5)+.28*Math.sin(3*phase)*Math.exp(-t*7)+.13*breath*Math.exp(-t*90);}
-  if(voice==='strings'||voice==='fiddle')wave=.63*wave+.25*Math.sin(2*phase)+.14*Math.sin(3*phase)+.11*Math.sin(phase*1.003)+.04*breath;
-  if(voice==='flute')wave=.85*wave+.16*Math.sin(phase*2)+.08*breath;
-  if(voice==='drum'){env*=Math.exp(-life*6);wave=.72*wave+breath*Math.exp(-t*24);}
-  if(voice==='shaker'){env*=Math.exp(-life*5);wave=breath*2;}
-  track[(start+i)%track.length]+=gain*wave*env;
- }
-}
-// D Dorian: the shared four-note call is answered differently in each arrangement.
-const chords=[[50,57,62,65],[48,55,60,64],[43,50,59,62],[50,57,62,65],[53,60,65,69],[48,55,64,67],[43,55,59,62],[50,57,62,65]];
-const melody=[69,72,74,76,74,72,67,69];
-for(const mood of ['frontier','tavern','danger']){
- const track=new Float32Array(Math.round(8*bar*rate));
- for(const [i,ch] of chords.entries()){
-  const note=(b,d,m,g,v)=>instrument(track,(i*4+b)*beat,d*beat,m,g,v);
-  if(mood==='frontier'){
-   note(0,4.3,ch[0]-.0,.115,'strings');note(.18,3.95,ch[2],.063,'strings');
-   [0,1.55,2.75].forEach((b,k)=>note(b,1.35,ch[k+1],.13-.025*k,'lute'));
-   if(i%2===0){note(.5,1.55,melody[i],.14,'flute');note(2.6,1.8,melody[i+1],.12,'flute');}
-  }else if(mood==='tavern'){
-   [0,2].forEach(b=>note(b,.87,ch[b===0?0:1]-12,.24,'bass'));
-   for(const b of [.66,1.5,2.66,3.5])for(const [j,m] of ch.slice(1).entries())note(b+.017*j,.64,m,.084,'lute');
-   [0,.67,1.5,2,3.32].forEach((b,k)=>note(b,k===3?1.15:.54,[melody[i],ch[3]+7,ch[2]+7,melody[(i+1)%8],ch[3]][k],.13,'fiddle'));
-   note(0,.62,38,.22,'drum');note(2,.55,43,.19,'drum');note(1,.23,65,.13,'shaker');note(3,.24,65,.14,'shaker');
-  }else{
-   for(const b of [0,.5,1.5,2,2.5,3.5])note(b,.45,ch[0]-12,.24,'fiddle');
-   note(0,2.8,ch[2],.14,'strings');note(2.75,1.35,melody[i]-12,.19,'fiddle');
-   for(const b of [0,1.5,2,3.25])note(b,.75,b===0?33:39,.27,'drum');
-  }
- }
- // Circular mix preserves reverb tails and instrumental pickups across the loop seam.
- const dry=track.slice(),delay=Math.round(.143*rate);
- for(let i=0;i<track.length;i++)track[i]+=.13*dry[(i-delay+track.length)%track.length]+.055*dry[(i-2*delay+track.length)%track.length];
- wav('music-'+mood+'.wav',track);
 }
 // [name, primary frequency, sound family for acknowledgement and attack, rhythmic signature]
 const profiles=[

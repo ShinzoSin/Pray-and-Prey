@@ -44,6 +44,7 @@ class Element {
 class Planet {
   setQuality(){}
   focus(pos){focusCalls.push(pos);}
+  focusSmooth(pos){focusCalls.push(pos);}
   rotate(x,y){rotations.push([x,y]);}
   screen(pos){return {x:400+200*pos[1],y:300+200*pos[2],visible:pos[0]>=0};}
   pick(x,y){const item=picks.get(x+','+y);return {point:item?.pos || sim.norm([1,(x-400)/200,(y-300)/200]),entity:item};}
@@ -83,6 +84,8 @@ function gesture(button,start,end,shiftKey=false) {
   canvas.onpointerdown(make(start));canvas.onpointermove(make(end));canvas.onpointerup(make(end));
 }
 await settle();
+node('menu-music-toggle').click();assert.equal(node('match-music-toggle').textContent,'Unmute music');assert.equal(storage.get('pray-musicMuted'),'true');
+node('match-music-toggle').click();assert.equal(node('menu-music-toggle').textContent,'Mute music');
 assert.equal(node('selection').textContent,'Commander · 1 selected');
 gesture(0,[0,0],[550,360]);
 await key('1',{ctrlKey:true});
@@ -98,9 +101,11 @@ gesture(2,[20,20],[90,50]);
 assert.equal(rotations.length,1);
 assert.equal(commands.length,preRotate);
 await key('1');await key('1');
+assert.ok(!node('commanderPanel').hidden&&node('cityPanel').hidden);
 assert.equal(node('selection').textContent,'4 selected');
 assert.deepEqual(focusCalls.at(-1),hero.pos);
 await key('2');
+assert.ok(node('commanderPanel').hidden&&node('cityPanel').hidden);
 await key('f');
 assert.equal(commands.at(-1).action,'follow');
 assert.deepEqual(commands.at(-1).ids,['a','b','c']);
@@ -113,6 +118,7 @@ assert.match(node('contextInfo').textContent,/3 units.*50% more damage.*45% less
 await node('confirmOrder').click();await refresh();
 assert.equal(a.guardPost,home.id);
 gesture(0,[400,300],[400,300]);
+assert.ok(!node('cityPanel').hidden&&node('commanderPanel').hidden);
 assert.match(node('contextTitle').textContent,/Citadel.*3 guards/);
 assert.match(node('contextInfo').textContent,/Warden/);
 await node('confirmOrder').click();
@@ -140,11 +146,15 @@ assert.ok(player.recallUntil>room.time);
 assert.match(node('recall').textContent,/Channeling/);
 await key('e');await refresh();
 assert.equal(hero.castAt,room.time);
+const focusesBeforeArrival=focusCalls.length;
+hero.arrivalAt=room.time;hero.arrivalPos=[...home.pos];await refresh();
+assert.deepEqual(focusCalls.at(-1),home.pos);await refresh();
+assert.equal(focusCalls.length,focusesBeforeArrival+1);
 const site=room.entities.find(e=>e.type==='fountain' && sim.view(room,'me').entities.some(o=>o.id===e.id));
 picks.set('510,250',site);
 gesture(0,[510,250],[510,250]);
-assert.match(node('contextInfo').textContent,/1 mana\/s.*construction allowance.*4s.*\+3 mana\/s/);
-await node('confirmOrder').click();
+gesture(0,[510,250],[510,250]);await settle();
+assert.equal(commands.filter(o=>o.action==='build').length,1);
 assert.equal(commands.at(-1).action,'build');
 assert.equal(hero.buildTarget,site.id);
 player.alert={started:room.time,time:room.time,pos:home.pos};
@@ -253,6 +263,28 @@ assert.equal(player.recovered,3);
 assert.equal(node('transit').textContent,0);
 assert.equal(player.souls,purse+6);
 
+await key('2');
+hero.hp=0;sim.tick(room,.1);await refresh();
+assert.match(node('respawnNotice').textContent,/Commander slain.*12s/);
+assert.ok(node('commanderPanel').hidden);
+const priorFocus=focusCalls.length;
+await key('s');assert.ok(commands.at(-1).ids.every(id=>id!==hero.id));
+const field=unit('reserve',[...home.pos]);
+const opponent={...unit('raider',[...home.pos]),owner:'foe'};
+const bundle={id:'neutral-bundle',type:'soul',kind:'Soul',hp:1,maxHp:1,value:2,pos:[...home.pos]};
+room.entities.push(field,opponent,bundle);await refresh();
+for(const [x,e] of [[520,field],[521,opponent],[522,bundle]])picks.set(x+',250',e);
+const clickAt=x=>gesture(0,[x,250],[x,250]);
+clickAt(520);assert.ok(node('commanderPanel').hidden);
+clickAt(521);await settle();assert.equal(field.target,opponent.id);
+clickAt(522);await settle();assert.equal(field.target,bundle.id);
+await key('g');gesture(0,[400,300],[400,300]);await node('confirmOrder').click();
+assert.equal(field.guardPost,home.id);assert.ok(node('commanderPanel').hidden);
+for(let i=0;i<125;i++)sim.tick(room,.1);
+await refresh();const returned=room.entities.find(e=>e.owner==='me'&&e.type==='champion');
+assert.deepEqual(focusCalls.at(-1),returned.pos);assert.equal(focusCalls.length,priorFocus+1);
+assert.match(node('respawnNotice').textContent,/has returned/);assert.equal(node('commanderPanel').hidden,false);
+await refresh();assert.equal(focusCalls.length,priorFocus+1);
 // The same saved session must see its completed report after spectating and reconnecting.
 player.alive=false;await refresh();
 assert.equal(node('result').open,true);
@@ -269,9 +301,8 @@ const rows=reportRows();
 assert.equal(rows.length,room.players.length);
 assert.equal(rows[0][0],'1');
 assert.match(rows[1][1],/Fixture \(you\).*Humans/);
-assert.equal(rows[0].length,13);
-assert.equal(rows[1][6],'3');
-assert.equal(rows[1][7],'3');
+assert.equal(rows[0].length,10);
+assert.equal(rows[1][4],String((player.harvested??0)+player.recovered+player.delivered));
 assert.equal(node('rematch').textContent,'Play again · New private lobby');
 let prevented=false;
 node('result').events.cancel({preventDefault:()=>{prevented=true;}});

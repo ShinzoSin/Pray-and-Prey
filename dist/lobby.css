@@ -36,7 +36,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  border-bottom: 1px solid var(--lb-edge);
+
   gap: 24px;
 }
 .lb-brand {
@@ -246,3 +246,11 @@
 @media(max-height:620px) and (min-width:791px){.lb-brand img{width:225px}}
 
 .lb-audio{display:flex;align-items:center;flex-wrap:wrap;gap:.8rem;margin:1rem 0}.lb-audio input{width:5rem;vertical-align:middle}
+
+.lb-header-actions{display:flex;align-items:center;justify-content:flex-end;gap:12px;flex-wrap:wrap}
+.lb-music{background:transparent;border:1px solid var(--lb-edge);border-radius:4px;padding:6px 10px;color:var(--lb-ink)}
+.lb-mode-help,.lb-network{font-size:.88rem;color:var(--lb-dim)}
+.lb-sharing{border-left:3px solid var(--lb-gold);padding:5px 14px;margin:14px 0;background:rgba(13,23,22,.6)}
+.lb-room-code{display:block;font:700 1.9rem monospace;letter-spacing:.12em;user-select:all;pointer-events:auto;color:var(--lb-gold)}
+.lb-copy-status{user-select:text;pointer-events:auto;overflow-wrap:anywhere}
+@media(max-width:580px){.lb-header{gap:6px}.lb-header-actions{gap:4px}.lb-header-actions button{font-size:.8rem}.lb-header-actions .lb-guide-button{padding-left:4px}}

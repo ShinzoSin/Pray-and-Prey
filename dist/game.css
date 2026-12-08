@@ -29,3 +29,42 @@
 .stock{margin:8px 0;font-size:14px}.stock div{display:flex;align-items:center;justify-content:space-between;gap:8px}.stock dd{color:#efd08e;font-weight:650;margin:0}.stock div:nth-child(2) dd{color:#a1e3cd}.unit-actions{display:flex;gap:5px;flex-wrap:wrap;margin-top:6px}.unit-actions button{font-size:13px}#hud #sacrifice{margin-left:auto;color:#efc1a8}
 .center-note #deliveryNotice:not(:empty){display:table;margin:0 auto 5px;background:#18382ee8;padding:5px 10px;border:1px solid #619582;border-radius:3px;color:#cdf1e1;font-size:14px}
 #contextInfo{white-space:pre-line;max-height:35vh;overflow-y:auto}.orders #ordersInfo{max-width:65%}
+
+.match-logo{display:block;width:clamp(98px,17vw,153px);height:auto;max-height:50px;object-fit:contain}
+#menu{width:min(490px,94vw);max-height:min(90dvh,740px);padding:0;border-radius:7px;overflow:hidden;background:#172321}
+#menu[open]{display:flex;flex-direction:column}
+#menu header,#menu footer{flex:none;display:flex;align-items:center;padding:12px 20px}
+#menu header{justify-content:space-between;border-bottom:1px solid #455348}
+#menu h2,#menu button{margin:0}
+#menu #resume{background:#cbb480;color:#172321;font-weight:650}
+#menu footer{border-top:1px solid #455348;justify-content:flex-start}
+#menu #exit{color:#edb3a4}
+.menu-body{overflow-y:auto;padding:0 20px 14px;min-height:0}
+#menu h3{margin:15px 0 8px;font:600 17px Georgia,serif;color:#ead5a7}
+.settings-grid,.bindings{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);align-items:center;gap:6px 14px;font-size:14px}
+.settings-grid input,.settings-grid button{width:100%;min-width:0;accent-color:#b9cda6}
+#menu details{border-top:1px solid #3d4b45;padding:8px 0;font-size:14px}
+#menu summary{cursor:pointer;font-weight:550}
+#menu details p,#menu dd{margin:6px 0;line-height:1.45}
+#menu h4{margin:12px 0 4px;color:#c4d2bb}
+#menu .bindings{grid-template-columns:1fr 2fr;margin:0;gap:2px 12px}
+#menu kbd{color:#f0e8ce;background:#30413b;border:1px solid #58655a;border-radius:3px;padding:1px 4px}
+
+.center-note .hud-cue:not(:empty){display:table;margin:0 auto 4px;padding:4px 9px;border-radius:3px;background:#172720ed;color:#f0dfb9;font-size:14px}
+#hud>.unit-actions{position:absolute;bottom:14px;right:14px;margin:0;z-index:2}
+#hud:has(#commanderPanel:not([hidden]))>.unit-actions{bottom:auto;top:70px}
+
+#hud .top{pointer-events:none}
+#hud .top #options{pointer-events:auto}
+.resource-scroll{
+ position:relative;display:flex;align-items:center;gap:11px;margin:0;padding:4px 10px;
+ background:#192824;border:1px solid #536158;border-radius:4px;pointer-events:none;
+}
+.resource-scroll div{display:grid;grid-template-columns:16px auto;column-gap:5px;align-items:center}
+.resource-scroll div+div{border-left:1px solid #41534b;padding-left:10px}
+.resource-scroll dt{grid-column:2;color:#c4cebc;font:600 10px/1.1 system-ui,sans-serif;white-space:nowrap}
+.resource-scroll dd{grid-column:2;margin:1px 0 0;min-width:3ch;color:#efd08e;font:650 17px/1 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+.resource-scroll dt svg{position:absolute;top:50%;transform:translate(-21px,-50%);width:15px;height:19px;fill:#efd08e}
+.resource-scroll div+div dd,.resource-scroll div+div svg{color:#a5e5d9;fill:currentColor}
+.resource-scroll svg path[stroke]{stroke:#192824}
+@media(max-width:640px){#hud .top{gap:7px}.resource-scroll{padding-inline:6px;gap:5px}.resource-scroll div+div{padding-left:5px}.resource-scroll dd{font-size:16px}.top #clock{font-size:12px}.top .match-logo{width:clamp(62px,16vw,100px)}}
