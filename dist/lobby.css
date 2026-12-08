@@ -48,8 +48,6 @@
   letter-spacing: -.055em;
   white-space: nowrap;
 }
-.lb-brand svg { width: 37px; height: 37px; color: var(--lb-gold); }
-.lb-brand i { font-weight: 400; font-size: .71em; margin: 0 .07em; }
 .lb-guide-button, .lb-subtle, .lb-practice, .lb-close {
   background: none;
   border: 0;
@@ -216,7 +214,6 @@
   .lb-wrap { padding: 0 15px 16px; }
   .lb-header { min-height: 57px; }
   .lb-brand { gap: 7px; }
-  .lb-brand svg { width: 29px; height: 29px; }
   .lb-hero { width: 100%; margin: auto 0 0; padding: clamp(80px,17vh,130px) 0 17px; }
   .lb-hero h1 { font-size: 50px; margin-bottom: 8px; }
   .lb-description { font-size: .925rem; }
@@ -234,7 +231,6 @@
 @media (max-height: 620px) and (min-width: 791px) {
   .lb-header { min-height: 48px; }
   .lb-brand { font-size: 24px; }
-  .lb-brand svg { width: 27px; height: 27px; }
   .lb-hero { width: 53%; padding: 13px 0; }
   .lb-hero h1 { font-size: 48px; margin: 5px 0; }
   .lb-traits { margin-top: 8px; }
@@ -243,3 +239,10 @@
   .lb-enter { margin-top: 8px; padding-top: 5px; }
 }
 @media (prefers-reduced-motion: reduce) { .lb-card { transition: none; } }
+
+.lb-brand img { display:block; width:clamp(175px,29vw,365px); height:auto; }
+
+@media(max-width:580px){.lb-brand img{width:min(48vw,230px)}}
+@media(max-height:620px) and (min-width:791px){.lb-brand img{width:225px}}
+
+.lb-audio{display:flex;align-items:center;flex-wrap:wrap;gap:.8rem;margin:1rem 0}.lb-audio input{width:5rem;vertical-align:middle}

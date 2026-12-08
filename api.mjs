@@ -1,4 +1,6 @@
-import {start,tick,order,view,factions} from './dist/sim.mjs';
+import {start,tick,order,view,factions,configureBots} from './dist/sim.mjs';
+import {botPermission,botOpponent} from './bot-policy.mjs';
+configureBots(botPermission,botOpponent);
 const palette=['#efc576','#82d8e8','#ec839c','#9caaef','#9ccc7f'];
 const json=(data,status=200)=>Response.json(data,{status,headers:{'cache-control':'no-store'}});
 const fail=(msg,status=400)=>{throw Object.assign(new Error(msg),{status})};
@@ -37,7 +39,7 @@ export async function api(request,store){
  const me=r.seats[token],p=r.players.find(p=>p.id===me);if(!p)fail('Session expired.',401);
  switch(path){
  case 'ready':if(r.phase==='lobby'){p.ready=!p.ready;if(r.players.length>=2&&r.players.every(p=>p.ready))start(r);}break;
- case 'order':if(!order(r,me,body))fail('Order unavailable.',409);break;
+ case 'order':if(!order(r,me,body))fail(p.orderError||'Order unavailable.',409);break;
  case 'leave':delete r.seats[token];if(r.phase==='lobby')r.players=r.players.filter(p=>p.id!==me);else if(r.phase==='playing'&&p.alive){r.entities.find(e=>e.owner===me&&e.type==='city').hp=0;tick(r,.001)}break;
  case 'state':break;
  default:fail('Unknown request.',404);}
@@ -54,4 +56,3 @@ export function memoryStore(){const rooms=new Map();return {
  async get(code){return structuredClone(rooms.get(code))},
  async save(room,rev){if((rooms.get(room.code)?.rev??-1)!==rev)return false;rooms.set(room.code,{room,rev:rev+1});for(const [key,item] of rooms)if(item.room.last<Date.now()-86400000)rooms.delete(key);return true;}
 };}
-

@@ -1,13 +1,45 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#101b1d"><title>Pray and Prey</title><link rel="stylesheet" href="/game.css"><link rel="stylesheet" href="/lobby.css"></head>
-<body><canvas id="world" data-view="lobby" aria-label="Planet battlefield"></canvas><div id="lobby"></div>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#101b1d">
+  <title>Pray and Prey</title><link rel="stylesheet" href="/game.css"><link rel="stylesheet" href="/lobby.css">
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png"><link rel="icon" type="image/png" sizes="16x16" href="/favicon-16.png"></head>
+<body>
+<canvas id="world" data-view="lobby" aria-label="Planet battlefield"></canvas><div id="lobby"></div>
 <main id="hud" hidden>
-<header class="top"><div class="wordmark">Pray <i>and</i> Prey</div><div id="clock"></div><button id="options" aria-label="Open match options">Menu</button></header>
-<section class="vitals panel"><small id="identity"></small><h2>Citadel</h2><progress id="health" max="460" value="460"></progress><div class="readings"><span>Souls <b id="souls"></b></span><span>Army <b id="pop"></b></span></div><button id="home">Focus city <kbd>H</kbd></button></section>
-<div class="center-note"><button id="alert" hidden>City under attack · Locate</button><div id="hint"></div></div>
-<section class="orders panel"><div class="orderbar"><strong id="selection">Champion</strong><button id="hero">Champion <kbd>1</kbd></button><button id="army">Army <kbd>2</kbd></button><button id="ability"></button></div>
-<div class="summons" id="summons"></div><div class="row"><small id="queue"></small><button id="rally">Rally point</button></div></section>
-<div id="dragbox" hidden></div><div id="net" role="status"></div></main>
-<dialog id="menu"><h2>Match options</h2><p>Click a friendly unit to select it. Right-click terrain to move, an enemy to attack, or a soul to harvest. Drag empty terrain to orbit. Shift-drag to select a group. Scroll to zoom.</p><p><kbd>A</kbd> Attack-move &nbsp; <kbd>S</kbd> Hold &nbsp; <kbd>Q</kbd> Ability &nbsp; <kbd>Space</kbd> Latest alert</p><button id="quality">Graphics · Standard</button><button id="resume">Resume</button><button id="exit">Leave match</button></dialog>
-<dialog id="result"><h2 id="outcome"></h2><p id="resultDetail"></p><button id="rematch">Play again</button><button id="watch">Spectate</button></dialog>
+  <header class="top"><div class="wordmark">Pray <i>and</i> Prey</div><div id="clock"></div><button id="options" aria-label="Open match options">Menu</button></header>
+  <section class="vitals panel"><small id="identity"></small><h2>Citadel</h2><progress id="health" max="460" value="460"></progress>
+    <dl class="stock"><div><dt>Spendable souls</dt><dd id="souls"></dd></div><div><dt>Souls in transit</dt><dd id="transit"></dd></div><div><dt>Army</dt><dd id="pop"></dd></div></dl>
+    <dl class="mana"><div><dt>Mana income</dt><dd id="income"></dd></div><div><dt>Active upkeep</dt><dd id="active"></dd></div><div><dt>Queued upkeep</dt><dd id="reserved"></dd></div><div><dt>Army mana free</dt><dd id="free"></dd></div><div><dt>Build mana free</dt><dd id="buildSupply"></dd></div><div><dt>Build mana reserved</dt><dd id="buildReserved"></dd></div></dl>
+    <small id="strain" role="status"></small><button id="home">Focus city <kbd>H</kbd></button>
+  </section>
+  <div class="center-note"><button id="alert" hidden></button><div id="deliveryNotice" role="status"></div><div id="hint" role="status"></div></div>
+  <aside id="context" class="panel" hidden aria-label="Order details"><strong id="contextTitle"></strong><p id="contextInfo"></p><button id="confirmOrder"></button> <button id="cancelOrder">Cancel</button></aside>
+  <section class="orders panel">
+    <div class="orderbar"><strong id="selection">Commander</strong><button id="hero">Commander <kbd>C</kbd></button><button id="army">Select field army</button></div>
+    <div class="tactics"><button id="ability"></button><button id="recall">Recall <kbd>Q</kbd></button><button id="follow">Follow <kbd>F</kbd></button><button id="guard">Guard <kbd>G</kbd></button></div>
+    <div class="unit-actions" id="unitActions" hidden><button id="deliver">Deliver to city</button><button id="dropCargo">Drop bundle</button><button id="sacrifice">Sacrifice guard…</button></div>
+    <div class="summons" id="summons"></div><div class="row"><small id="queue"></small><small id="ordersInfo"></small></div>
+  </section>
+  <div id="dragbox" hidden></div><div id="hoverAction" hidden></div><div id="net" role="status"></div>
+</main>
+<dialog id="menu"><h2>Match options</h2>
+  <p>Left-click a friendly unit to select it. Left-drag to box-select, and hold Shift to add units. With troops selected, left-click land to move or a foe to attack. Left-click a soul to harvest or an empty fountain to preview a conduit. Ground units follow land routes. Right-drag rotates the planet and the wheel zooms.</p>
+  <p>Hold Ctrl and press 1–9 to save a group. Tap its number to select it. Double-tap to focus it.</p>
+  <p><kbd>C</kbd> Commander · <kbd>H</kbd> City · <kbd>E</kbd> Racial skill · <kbd>Q</kbd> Recall · <kbd>F</kbd> Follow · <kbd>G</kbd> Guard · <kbd>A</kbd> Attack-move · <kbd>S</kbd> Hold · <kbd>Space</kbd> Latest city alert</p>
+  <p>Click a soul bundle to send the nearest eligible selected courier by land. With no units selected, your commander can collect it. Neutral and friendly bundles become spendable when collected. Enemy bundles must reach your city. Select the carrier to resume delivery or drop its bundle.</p>
+  <p>Select a committed guard and choose Sacrifice to release its paid soul cost as a claimable bundle. Any player can collect it.</p>
+  <p>Your city reserves construction mana for building conduits. Completed conduits supply army upkeep. New units arrive at your commander. Guards can move, hold and attack locally within their post’s marked radius. Select a friendly structure to inspect its garrison.</p>
+  <button id="quality">Graphics · Standard</button><label>Music <input type="range" min="0" max="100" id="music"></label> <label>Effects <input type="range" min="0" max="100" id="effects"></label> <button type="button" id="mute"></button><button id="resume">Resume</button><button id="exit">Leave match</button>
+</dialog>
+<dialog id="result" aria-labelledby="outcome">
+  <h2 id="outcome"></h2><p id="resultDetail"></p>
+  <section id="report" hidden aria-labelledby="reportTitle"><h3 id="reportTitle">Match report</h3>
+    <div class="report-scroll" tabindex="0" aria-label="Player standings"><table>
+      <thead><tr><th scope="col">Place</th><th scope="col">Commander</th><th scope="col">Units<br>Final / peak</th><th scope="col">Sources<br>Final / peak</th><th scope="col">Starting souls</th><th scope="col">Neutral harvests</th><th scope="col">Friendly recoveries</th><th scope="col">Enemy deliveries</th><th scope="col">Spent</th><th scope="col">Remaining</th><th scope="col">Actions</th><th scope="col">Active time</th><th scope="col">APM</th></tr></thead><tbody id="standings"></tbody>
+    </table></div>
+    <p class="stat-note">Units count living army units. Sources include the starting city and completed conduits. Final counts are recorded at elimination or victory. Soul income counts neutral harvests, friendly recoveries, and enemy bundles delivered to the city. Remaining souls equal starting souls plus this income minus spending. APM counts accepted gameplay orders per minute of active match time.</p>
+  </section>
+  <div class="result-actions"><button id="rematch">Play again</button><button id="watch">Spectate</button><button id="returnMenu">Return to main menu</button></div>
+</dialog>
 <script type="module" src="/client.js"></script></body></html>

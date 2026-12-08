@@ -2,7 +2,7 @@ import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {api,memoryStore} from './api.mjs';
 const store=memoryStore();
-const types={html:'text/html; charset=utf-8',js:'text/javascript',mjs:'text/javascript',css:'text/css'};
+const types={wav:'audio/wav',png:'image/png',html:'text/html; charset=utf-8',js:'text/javascript',mjs:'text/javascript',css:'text/css'};
 const server=createServer(async(req,res)=>{
  try{
  const url=new URL(req.url,'http://localhost');
@@ -12,7 +12,7 @@ const server=createServer(async(req,res)=>{
  res.writeHead(result.status,Object.fromEntries(result.headers)).end(await result.text());return;
  }
  const path=url.pathname==='/'?'index.html':url.pathname.slice(1);
- if(!/^[\w-]+\.(html|js|mjs|css)$/.test(path)){res.writeHead(404).end();return;}
+ if(!/^[\w-]+\.(html|js|mjs|css|png|wav)$/.test(path)){res.writeHead(404).end();return;}
  const file=await readFile(new URL('./dist/'+path,import.meta.url));
  res.writeHead(200,{'content-type':types[path.split('.').pop()]}).end(file);
  }catch{res.writeHead(404).end();}

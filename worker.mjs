@@ -11,6 +11,7 @@ export default {async fetch(request,env){const path=new URL(request.url).pathnam
  if(path.startsWith('/api/'))return api(request,sqlStore(env.DB));
  const file=path==='/'?'index.html':path.slice(1);
  if(!Object.hasOwn(assets,file))return new Response('Missing',{status:404});
+ if(/\.(png|wav)$/.test(file))return new Response(Uint8Array.from(atob(assets[file]),c=>c.charCodeAt(0)),{headers:{'content-type':file.endsWith('.wav')?'audio/wav':'image/png'}});
  const mime=file.endsWith('.css')?'text/css':file.endsWith('.html')?'text/html':'text/javascript';
  return new Response(assets[file],{headers:{'content-type':mime+'; charset=utf-8','cache-control':'no-cache'}});
 }};

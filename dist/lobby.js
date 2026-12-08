@@ -36,7 +36,7 @@ function crest(faction) {
   return `<svg class="lb-crest" viewBox="0 0 96 96" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path opacity=".33" d="m48 8 29 15v28c-2 16-13 25-29 35-16-10-27-19-29-35V23z"/><path opacity=".52" d="m48 13 25 13v24c-2 14-11 22-25 31-14-9-23-17-25-31V26z"/>${faction.art}</svg>`;
 }
 
-const brand = `<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" aria-hidden="true"><circle cx="24" cy="24" r="15" stroke-width=".8"/><path d="M24 2 30 18 45 24 30 30 24 46 18 30 3 24 18 18Z" stroke-width="1.3"/><path d="m24 8 3 13 12 3-12 3-3 13-3-13-12-3 12-3z" fill="currentColor"/><circle cx="24" cy="24" r="3" fill="#19201d"/></svg>`;
+const brand = '<img src="/game-logo.png" alt="Pray and Prey" width="640" height="213">';
 
 function getSaved(key) {
   try { return localStorage.getItem(key) || ""; } catch { return ""; }
@@ -62,7 +62,7 @@ export function mountLobby(root, actions) {
   root.innerHTML = `
     <div class="lb-wrap">
       <header class="lb-header">
-        <div class="lb-brand">${brand}<span>Pray <i>and</i> Prey</span></div>
+        <div class="lb-brand">${brand}</div>
         <button class="lb-guide-button" type="button"><span aria-hidden="true">?</span> Field guide</button>
       </header>
       <main class="lb-pick">
@@ -91,9 +91,16 @@ export function mountLobby(root, actions) {
       <p class="lb-error" role="status" hidden></p>
     </div>
     <dialog class="lb-guide"><div class="lb-guide-top"><span class="lb-kicker">Field guide</span><button type="button" class="lb-close" aria-label="Close field guide">×</button></div><h2>Last city standing</h2>
-      <p>Hunt neutral creatures with your champion, harvest their souls, and spend them at your city to summon an army.</p>
-      <dl><dt>Scout</dt><dd>Rotate the planet to plan a route. Your champion, army, and city reveal nearby enemies.</dd><dt>Harvest</dt><dd>Move your champion to a fallen soul and protect them while they collect it. Rivals can claim the same soul.</dd><dt>Conquer</dt><dd>Champions return after defeat. Cities fall permanently. Destroy the other cities while keeping yours alive.</dd></dl>
-      <button class="lb-primary lb-dismiss" type="button">Return</button>
+      <p>Hunt neutral creatures with your commander, harvest their souls, and summon reinforcements near the commander. Forty animals inhabit each planet. Cleared herds stay gone. Every planet has twenty mana sources including the capitals. Explore beyond your first fountain to support a larger army.</p>
+      <dl>
+        <dt>Scout</dt><dd>Right-drag to rotate the planet. Your commander, army, and structures reveal nearby enemies.</dd>
+        <dt>Listen</dt><dd>Alt-click a creature to inspect it. Local combat, construction and peaceful exploration change the instrumental score.</dd><dt>Collect souls</dt><dd>Defeated creatures leave neutral souls. A fallen summoned unit drops the souls its owner paid for it. Select a commander or unit and click a bundle to collect it. The number shows its value, and a crest identifies the original owner.</dd>
+        <dt>Deliver cargo</dt><dd>Friendly and neutral souls enter your treasury on pickup. Enemy souls travel as cargo until the carrier reaches your surviving home city. A hit from a rival player knocks the bundle loose. Select the carrier to drop it voluntarily or resume an interrupted delivery.</dd>
+        <dt>Guard a structure</dt><dd>Press G with field units selected and choose your city or conduit. Guard duty is permanent while the post stands. Guards gain defensive bonuses at their post and accept local orders and nearby pickups inside its range. A city guard can deliver cargo at home.</dd>
+        <dt>Sacrifice a guard</dt><dd>Select one guard and choose Sacrifice. Check the guard, assigned post and soul value before confirming. Its upkeep is released and its full paid cost drops as a friendly bundle for collection.</dd>
+        <dt>Conquer</dt><dd>Commanders return after defeat. Cities fall permanently. Destroy the other cities while keeping yours alive.</dd>
+      </dl>
+      <div class="lb-audio"><label>Music <input type="range" min="0" max="100" id="guide-music"></label> <label>Effects <input type="range" min="0" max="100" id="guide-effects"></label> <button type="button" id="guide-mute"></button></div><button class="lb-primary lb-dismiss" type="button">Return</button>
     </dialog>`;
 
   const $ = selector => root.querySelector(selector);

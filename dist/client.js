@@ -1,71 +1,620 @@
+import {createSoundscape} from './audio.js';
 import {Planet} from './planet.js';
 import {mountLobby} from './lobby.js';
-import {factions,costs,pop,times,norm,roles} from './sim.mjs';
+import {factions,costs,pop,times,norm,roles,dist,step,cap,balance,pickCourier,guardCanOrder} from './sim.mjs';
+import {getTerrain} from './terrain.mjs';
+import {guardRoute} from './garrison.mjs';
 const $=id=>document.getElementById(id),canvas=$('world'),planet=new Planet(canvas);
-const showcase={seed:71,time:60,players:[{id:'a',race:'Humans',color:'#e8ba69',home:norm([.25,.45,1])}],entities:[{id:'castle',type:'city',owner:'a',pos:norm([.25,.45,1]),hp:460,maxHp:460}]};
+const showcaseHome=getTerrain(71,2).nearestLand(norm([.25,.45,1]),.10);
+const showcase={seed:71,time:60,players:[{id:'a',race:'Humans',color:'#e8ba69',home:showcaseHome}],entities:[{id:'castle',type:'city',owner:'a',pos:showcaseHome,hp:460,maxHp:460}]};
 let session=JSON.parse(sessionStorage.getItem('pray-session')||'null'),state,previous=new Map(),received=0,selected=[],mode='',toast='',toastUntil=0,aim=null,watched=false,matched=false,low=localStorage.getItem('pray-quality')==='low',pollGeneration=0;
+let context=null, lastNumber=null, lastNumberAt=0, alertStarted=null;
+const audio=createSoundscape(localStorage);
 planet.setQuality(low?'low':'normal');
 const self=()=>state?.players.find(p=>p.id===session?.me), own=()=>state?.entities.filter(e=>e.owner===session?.me)||[],hero=()=>own().find(e=>e.type==='champion');
-const tell=msg=>{toast=msg;toastUntil=performance.now()+3800;if(!matched)lobby.error(msg);};
+const tell=msg=>{toast=msg;toastUntil=performance.now()+3800;if(!matched)lobby.error(msg);else hud();};
 async function request(path,body){const response=await fetch('/api/'+path,{method:body===undefined?'GET':'POST',headers:{'Content-Type':'application/json',...(session&&{Authorization:'Bearer '+session.token})},body:JSON.stringify(body)});const data=await response.json();if(!response.ok)throw Object.assign(Error(data.error),{status:response.status});return data;}
 async function action(fn){try{await fn()}catch(e){tell(e.message)}}
-function command(c){if(!self()?.alive)return;return action(()=>request('order',c));}
-async function leave(){const old=session;if(old)await request('leave',{});reset();}
-function reset(){pollGeneration++;session=null;sessionStorage.removeItem('pray-session');state=null;matched=false;watched=false;selected=[];mode='';aim=null;toast='';canvas.dataset.view='lobby';planet.magnification=1;planet.focus(norm([.24,.24,1]));$('hud').hidden=true;for(const d of ['menu','result'])if($(d).open)$(d).close();lobby.update(null,null);lobby.show();}
+async function command(c){
+  if(!self()?.alive || state.phase !== 'playing')return false;
+  const salt=crypto.getRandomValues(new Uint32Array(4));
+  const payload={...c,orderId:Array.from(salt,n=>n.toString(16).padStart(8,'0')).join('')};
+  const token=session.token;
+  try {
+    try {await request('order',payload);}
+    catch(e){
+      if((!(e instanceof TypeError) && e.status!==503) || session?.token!==token)throw e;
+      await request('order',payload);
+    }
+    if(session?.token===token&&['build','summon'].includes(c.action))audio.work(state.time);
+    return session?.token===token;
+  }catch(e){if(session?.token===token)tell(e.message);return false;}
+}
+async function leave(){
+  if(session){
+    try{await request('leave',{});}
+    catch(e){if(e.status!==401 && e.status!==404)throw e;}
+  }
+  reset();
+}
+function reset(){audio.reset();pollGeneration++;session=null;sessionStorage.removeItem('pray-session');context=null;lastNumber=null;alertStarted=null;state=null;matched=false;watched=false;selected=[];mode='';aim=null;toast='';canvas.dataset.view='lobby';planet.magnification=1;planet.focus(norm([.24,.24,1]));$('hud').hidden=true;for(const d of ['menu','result'])if($(d).open)$(d).close();lobby.update(null,null);lobby.show();}
 const lobby=mountLobby($('lobby'),{
  preview(faction){Object.assign(showcase.players[0],{race:faction.name,color:faction.color});showcase.entities[0].kind=faction.name;},
- async enter(opts){session=await request('enter',opts);sessionStorage.setItem('pray-session',JSON.stringify(session));watched=false;poll(++pollGeneration);},
+ enter:enterMatch,
  ready:()=>action(()=>request('ready',{})),leave:()=>action(leave),
  invite:()=>action(async()=>{const url=new URL(location.href);url.searchParams.set('room',session.code);try{await navigator.clipboard.writeText(url.href);lobby.error('Invite link copied.')}catch{lobby.error(url.href)}})
 });
+async function enterMatch(opts){
+  const entered=await request('enter',opts);
+  session={...entered,entry:{name:opts.name,race:opts.race,mode:opts.mode}};
+  sessionStorage.setItem('pray-session',JSON.stringify(session));watched=false;poll(++pollGeneration);
+}
+function replayOptions(){
+  const p=self(),entry=session.entry;
+  const mode=entry?.mode || (state.players.some(o=>o.bot)?'practice':'public');
+  return {name:p.name,race:p.race,mode:mode==='join'?'private':mode};
+}
+function formatTime(seconds){
+  const whole=Math.max(0,Math.floor(seconds));
+  return Math.floor(whole/60)+':'+String(whole%60).padStart(2,'0');
+}
+function renderReport(report){
+  const rows = [...report].sort((a,b)=>a.placement-b.placement).map(p=>{
+    const row=document.createElement('tr');
+    row.dataset.own=String(p.id===session.me);
+    const cell=value=>{const td=document.createElement('td');td.textContent=String(value);row.append(td);};
+    cell(p.placement);
+    const identity=document.createElement('th');
+    identity.scope='row';
+    const name=document.createElement('span'),meta=document.createElement('span');
+    name.className='report-name';name.textContent=p.name+(p.id===session.me?' (you)':'');
+    meta.className='report-meta';meta.textContent=p.race+' · '+(p.bot?'Computer':'Player');
+    identity.append(name,meta);
+    identity.style.borderLeft='3px solid '+p.color;
+    row.append(identity);
+    for(const value of [p.units+' / '+p.peakUnits,p.sources+' / '+p.peakSources,p.startingSouls,p.harvested,p.recovered??0,p.delivered??0,p.spent,p.souls,p.actions,formatTime(p.seconds),Number(p.apm).toFixed(1)])cell(value);
+    return row;
+  });
+  $('standings').replaceChildren(...rows);
+}
+function showResult(ended){
+  const dialog=$('result'),p=self();
+  if(ended && dialog.dataset.ended || !ended && watched)return;
+  if($('menu').open)$('menu').close();
+  $('hoverAction').hidden=true;
+  $('outcome').textContent=ended?(state.winner===p.id?'Victory':'Match complete'):'Your citadel has fallen';
+  const winner=state.players.find(o=>o.id===state.winner);
+  $('resultDetail').textContent=ended?(winner?winner.name+' held the last city.':'No city survived.'):'Watch the remaining cities fight for survival.';
+  $('report').hidden=!ended;
+  $('watch').hidden=ended;$('rematch').hidden=!ended;
+  if(ended){
+    renderReport(state.report || []);
+    $('rematch').textContent=replayOptions().mode==='private'?'Play again · New private lobby':'Play again';
+    dialog.dataset.ended='1';
+  }
+  if(!dialog.open)dialog.showModal();
+}
 function apply(data){const overlap=state?.code===data.code;previous=new Map((overlap?state.entities:[]).map(e=>[e.id,e.pos]));state=data;received=performance.now();
  if(data.phase==='lobby'){lobby.update(data,session.me);lobby.show();return}
+ if(self()?.mana?.constructionAllowance==null){reset();lobby.error('This match uses an older server. Open the updated game server to play.');return;}
  if(!matched){matched=true;lobby.hide();delete canvas.dataset.view;$('hud').hidden=false;planet.focus(self().home);planet.magnification=1.3;selected=hero()?[hero().id]:[];buildSummons();}
  selected=selected.filter(id=>state.entities.some(e=>e.id===id));
+ audio.update(data,session.me,planet);
  const p=self(),ended=data.phase==='finished';
- if((!p.alive||ended)&&(!watched||ended&&!$('result').dataset.ended)){
- $('outcome').textContent=ended?(data.winner===p.id?'Victory':'Match complete'):'Your citadel has fallen';
- $('resultDetail').textContent=ended?((data.players.find(o=>o.id===data.winner)?.name||'Nobody')+' held the last city.'):'Watch the remaining cities fight for survival.';
- $('watch').hidden=ended;if(ended)$('result').dataset.ended='1';if(!$('result').open)$('result').showModal();
- } hud();}
+ if(!p.alive||ended)showResult(ended);
+ hud();}
 async function poll(gen){while(session&&gen===pollGeneration){try{const data=await request('state');if(gen!==pollGeneration)return;$('net').textContent='';apply(data);}
  catch(e){if(gen!==pollGeneration)return;if(e.status===401){reset();lobby.error('Your previous session has ended.');return}
  $('net').textContent='Reconnecting…';if(!matched)lobby.error('Reconnecting to lobby…');}
  await new Promise(resolve=>setTimeout(resolve,state?.phase==='playing'?200:600));}}
-function choose(which){const group=own().filter(e=>which==='hero'?e.type==='champion':['champion','unit'].includes(e.type));selected=group.map(e=>e.id);if(which==='hero'&&group[0])planet.focus(group[0].pos);hud();}
-
-function buildSummons(){delete $('result').dataset.ended;const p=self();$('summons').replaceChildren(...costs.map((cost,i)=>{const b=document.createElement('button');b.append(document.createTextNode(factions[p.race][i+1]));const s=document.createElement('small');s.textContent=roles[p.race][i]+' · '+cost+' soul'+(cost>1?'s':'')+' · '+times[i]+'s · '+pop[i]+' pop';b.append(s);b.onclick=()=>command({action:'summon',slot:i});return b;}));}
-function hud(){const p=self();if(!p||!matched)return;const city=own().find(e=>e.type==='city');
- $('identity').textContent=p.name+' · '+p.race;$('identity').style.color=p.color;$('health').value=city?.hp||0;$('health').title=Math.ceil(city?.hp||0)+' / 460';$('souls').textContent=p.souls;$('pop').textContent=p.pop+'/12';$('clock').textContent=state.players.filter(p=>p.alive).length+' cities   ·   '+Math.floor(state.time/60)+':'+String(Math.floor(state.time%60)).padStart(2,'0');
- $('selection').textContent=selected.length===1?(state.entities.find(e=>e.id===selected[0])?.type==='champion'?'Champion':state.entities.find(e=>e.id===selected[0])?.kind):selected.length+' selected';
- $('ability').textContent=factions[p.race][0]+(p.cooldown>0?' '+Math.ceil(p.cooldown)+'s':' [Q]');$('ability').disabled=p.cooldown>0||!hero();
- $('queue').textContent=p.queue.length?'Summoning '+factions[p.race][p.queue[0].slot+1]+' · '+Math.ceil(p.queue[0].left)+'s'+(p.queue.length>1?' · '+(p.queue.length-1)+' queued':''):'Summons ready';
- [...$('summons').children].forEach((b,i)=>b.disabled=!p.alive||p.souls<costs[i]||p.pop+pop[i]>12);
- $('alert').hidden=!p.alert||state.time-p.alert.time>6;$('hint').textContent=performance.now()<toastUntil?toast:mode==='ability'?'Choose a landing point':mode==='rally'?'Choose a rally point':mode==='attackMove'?'Choose an attack-move destination':p.respawn>state.time?'Champion returns in '+Math.ceil(p.respawn-state.time)+'s':state.time<120&&!p.harvested?(state.entities.some(e=>e.type==='soul')?'Right-click the glowing soul to harvest it.':'Right-click a creature to hunt with your champion.'):p.harvested&&!p.pop?'Spend your soul on a unit below.':'';
+const entity = id => state?.entities.find(e => e.id === id);
+const mobile = e => e && (e.type === 'champion' || e.type === 'unit');
+const selection = () => selected.map(entity).filter(Boolean);
+const eligibleGuards = () => selection().filter(e => e.type === 'unit' && !e.guardPost);
+const guardPost = e => e?.owner === session?.me && ['city', 'conduit'].includes(e.type);
+const postName = post => post?.type === 'city' ? 'citadel' : 'conduit';
+const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
+const troopName = e => {
+  const index=/^e(\d+)$/.exec(e.id);
+  return (e.type==='champion'?'Commander':e.kind)+(index && e.type==='unit'?' #'+index[1]:'');
+};
+const postLabel = s => (s.type==='city'?'Citadel':'Conduit')+(s.type==='conduit'?' #'+s.id.replace(/^e/,''):'');
+const stationed = post => own().filter(e=>e.guardPost===post.id);
+const dutyLabels={
+  approaching:'Moving to post',guarding:'On guard',holding:'Holding position',
+  repositioning:'Repositioning',returning:'Returning to post',intercepting:'Intercepting',engaging:'In combat'
+};
+function guardBonuses(post){
+ const conduit=post?.type==='conduit';
+ return Math.round(100*((conduit?balance.conduitGuardDamage:balance.guardDamage)-1))+'% more damage, '+Math.round(100*(1-(conduit?balance.conduitGuardProtection:balance.guardProtection)))+'% less damage taken';
 }
-function ability(){if(self()?.race==='Dragons'){mode='ability';hud()}else command({action:'ability'});}
-$('ability').onclick=ability;$('army').onclick=()=>choose('army');$('hero').onclick=()=>choose('hero');$('home').onclick=()=>planet.focus(self()?.home);$('alert').onclick=()=>planet.focus(self()?.alert?.pos);
-$('rally').onclick=()=>{mode='rally';hud()};$('options').onclick=()=>$('menu').showModal();$('resume').onclick=()=>$('menu').close();$('exit').onclick=()=>action(leave);$('rematch').onclick=()=>action(leave);$('watch').onclick=()=>{watched=true;$('result').close()};
-function quality(){planet.setQuality(low?'low':'normal');$('quality').textContent='Graphics · '+(low?'Low':'Standard');}quality();$('quality').onclick=()=>{low=!low;localStorage.setItem('pray-quality',low?'low':'normal');quality()};
-window.addEventListener('keydown',e=>{if(!matched||$('menu').open||$('result').open||e.repeat)return;const k=e.key.toLowerCase();if([' ','1','2','h','q','a','s','escape'].includes(k))e.preventDefault();
- if(k==='1')choose('hero');if(k==='2')choose('army');if(k==='h')$('home').click();if(k==='q')ability();if(k==='a'){mode='attackMove';hud()}if(k==='s')command({action:'hold',ids:selected});if(k===' ')$('alert').click();if(k==='escape'){mode='';hud();}});
-let drag;canvas.oncontextmenu=e=>e.preventDefault();
-canvas.onpointerdown=e=>{if(!matched)return;drag={x:e.clientX,y:e.clientY,lastX:e.clientX,lastY:e.clientY,box:e.shiftKey,button:e.button,moved:false};canvas.setPointerCapture(e.pointerId);};
-canvas.onpointermove=e=>{aim=planet.pick(e.clientX,e.clientY)?.point;if(!drag)return;
- if(Math.hypot(e.clientX-drag.x,e.clientY-drag.y)>4)drag.moved=true;
- if(drag.moved&&drag.box){const b=$('dragbox');b.hidden=false;Object.assign(b.style,{left:Math.min(drag.x,e.clientX)+'px',top:Math.min(drag.y,e.clientY)+'px',width:Math.abs(e.clientX-drag.x)+'px',height:Math.abs(e.clientY-drag.y)+'px'});}
- else if(drag.moved)planet.rotate(e.clientX-drag.lastX,e.clientY-drag.lastY);drag.lastX=e.clientX;drag.lastY=e.clientY;};
-canvas.onpointercancel=()=>{drag=null;$('dragbox').hidden=true;};
-canvas.onpointerup=e=>{if(!drag)return;const d=drag;drag=null;$('dragbox').hidden=true;if(d.moved){if(d.box){selected=own().filter(o=>['champion','unit'].includes(o.type)).filter(o=>{const s=planet.screen(o.pos);return s.visible&&(s.x-d.x)*(s.x-e.clientX)<=0&&(s.y-d.y)*(s.y-e.clientY)<=0}).map(o=>o.id);hud()}return;}
- const h=planet.pick(e.clientX,e.clientY);if(!h)return;const ent=h.entity;
- if(mode){command({action:mode,point:h.point,ids:selected});mode='';hud();return;}
- if(d.button===0&&ent?.owner===session.me){if(ent.type==='city'){planet.focus(ent.pos);return}selected=[ent.id];hud();return;}
- if(ent?.type==='soul'){command({action:'harvest',target:ent.id});return;}
- if(ent&&ent.owner!==session.me)command({action:'attack',target:ent.id,ids:selected});else command({action:'move',ids:selected,point:h.point});};
-canvas.addEventListener('wheel',e=>{if(matched){e.preventDefault();planet.zoom(Math.exp(-e.deltaY*.001));}},{passive:false});
-let lastDraw=0;function frame(now){requestAnimationFrame(frame);if(document.hidden||now-lastDraw<(matched?(low?32:15):65))return;lastDraw=now;
- if(!matched){planet.draw(showcase,null,[]);return;}
- const f=Math.min(1,(now-received)/200),entities=state.entities.map(e=>{const old=previous.get(e.id);return old?{...e,pos:norm(e.pos.map((n,i)=>old[i]*(1-f)+n*f))}:e;});planet.draw({...state,entities},session.me,selected);
- if(mode&&aim&&hero())planet.drawRoute(hero().pos,aim,'#faf0bccc',true);}
-requestAnimationFrame(frame);if(session)poll(++pollGeneration);
+function dutyLabel(e){
+  if(e.mode==='harvest')return 'Collecting souls';
+  if(e.mode==='deliver')return 'Delivering souls';
+  return dutyLabels[e.guardState] || (e.onPost?'On guard':'Moving to post');
+}
+function guardStatus(e) {
+  const post=entity(e.guardPost);
+  if(!post)return '';
+  return postLabel(post)+' · '+dutyLabel(e)+(e.onPost?' · '+guardBonuses(post):'');
+}
+function originLabel(bundle) {
+  if(bundle.originalOwner==null)return 'neutral';
+  if(bundle.originalOwner===session.me)return 'friendly';
+  const formerOwner=state.players.find(p=>p.id===bundle.originalOwner);
+  return formerOwner?'enemy · '+formerOwner.name:'enemy';
+}
+function guardAllows(unit,action,details) {
+  if(!unit.guardPost)return true;
+  return guardCanOrder(state,unit,{action},entity(details.target),details.point);
+}
 
+function clearTarget() {
+  mode = '';
+  context = null;
+}
+
+function choose(which) {
+  const troops = own().filter(e => which === 'hero' ? e.type === 'champion' : e.type === 'unit' && !e.guardPost);
+  selected = troops.map(e => e.id);audio.selection(troops[0]);
+  clearTarget();
+  if (which === 'hero' && troops.length) planet.focus(troops[0].pos);
+  hud();
+}
+
+function changeSelection(ids, add) {
+  selected = add ? [...new Set([...selected, ...ids])] : ids;
+  audio.selection(entity(ids[0]));clearTarget();
+  hud();
+}
+
+async function fieldOrder(action, details = {}) {
+  const troops = selection();
+  const guards = troops.filter(e => e.guardPost && !guardAllows(e,action,details)).length;
+  const ids = troops.filter(e => guardAllows(e,action,details) && (action !== 'follow' || e.type === 'unit')).map(e => e.id);
+  if (!ids.length) {
+    tell(guards ? 'Guard duty is limited to the marked post radius.' : 'Select field units first.');
+    return;
+  }
+  if (await command({action, ids, ...details}) && guards) tell(plural(guards, 'guard') + ' stayed at their posts.');
+}
+
+async function controlGroup(slot, save) {
+  if (save) {
+    const ids = [...selected];
+    const owner = session?.token;
+    if (await command({action:'group', slot, ids}) && owner === session?.token && self()) {
+      self().groups ??= {};
+      self().groups[slot] = ids;
+      tell('Group ' + slot + (ids.length ? ' saved · ' + plural(ids.length, 'unit') : ' cleared'));
+    }
+    lastNumber = null;
+    return;
+  }
+  const members = (self().groups?.[slot] || []).filter(id => {
+    const e = entity(id);
+    return mobile(e) && e.owner === session.me;
+  });
+  changeSelection(members, false);
+  if (members.length && lastNumber === slot && performance.now() - lastNumberAt < 450) {
+    planet.focus(entity(members[0]).pos);
+  }
+  lastNumber = slot;
+  lastNumberAt = performance.now();
+  tell('Group ' + slot + ' · ' + plural(members.length, 'unit'));
+}
+
+function buildSummons() {
+  delete $('result').dataset.ended;
+  const p = self();
+  $('summons').replaceChildren(...costs.map((cost,i) => {
+    const button = document.createElement('button');
+    const stats = document.createElement('small');
+    const reason = document.createElement('small');
+    stats.textContent = [roles[p.race][i], plural(cost,'soul'), balance.upkeep[i] + ' mana/s', times[i] + 's', pop[i] + ' pop'].join(' · ');
+    button.append(document.createTextNode(factions[p.race][i + 1]), stats, reason);
+    button.onclick = () => command({action:'summon',slot:i});
+    return button;
+  }));
+}
+
+function recallReason(p, commander) {
+  if (!p.alive) return 'Eliminated';
+  if (!commander) return 'Awaiting commander';
+  if (commander.cargo) return 'Drop cargo first';
+  if(selected.length && selection().every(e=>e.guardPost))return 'Guards stay at post';
+  if (p.recallUntil > state.time) return 'Channeling ' + (p.recallUntil - state.time).toFixed(1) + 's';
+  if (p.recallReady > state.time) return Math.ceil(p.recallReady - state.time) + 's cooldown';
+  if (dist(commander.pos,p.home) <= balance.homeRadius) return 'At home';
+  return '';
+}
+
+function summonReason(i,p) {
+  if (!p.alive) return 'Eliminated';
+  if (!hero()) return 'Awaiting commander';
+  if (p.mana.free < balance.upkeep[i]) return 'Need ' + (balance.upkeep[i] - p.mana.free) + ' more mana/s';
+  if (p.souls < costs[i]) return 'Need ' + plural(costs[i] - p.souls,'soul');
+  if (p.pop + pop[i] > cap) return 'Army at capacity';
+  return '';
+}
+
+function updateContext() {
+  const post = entity(context?.target);
+  if (!post || !self().alive || (['guard','inspect'].includes(context.action) && !guardPost(post)) ||
+      (context.action==='sacrifice' && (post.type!=='unit'||post.owner!==session.me||!post.guardPost||post.guardPost!==context.post))) context = null;
+  $('context').hidden = !context;
+  if (!context) return;
+  const confirm = $('confirmOrder'), p = self();
+  $('cancelOrder').textContent=context.action==='inspect'?'Close':'Cancel';
+  if(context.action==='sacrifice'){
+    const value=post.paidCost ?? costs[post.slot], assigned=entity(post.guardPost);
+    $('contextTitle').textContent='Sacrifice '+troopName(post)+'?';
+    $('contextInfo').textContent=(assigned?'Assigned to '+postLabel(assigned)+'. ':'Field unit. ')+
+      'This permanently removes the unit and drops a claimable bundle worth '+plural(value,'soul')+
+      (post.cargo?'. Its carried bundle drops separately.':'.');
+    confirm.textContent='Confirm sacrifice';confirm.disabled=false;
+  }else if(context.action==='inspect'){
+    const guards=stationed(post);
+    $('contextTitle').textContent=postLabel(post)+' · '+plural(guards.length,'guard');
+    $('contextInfo').textContent=guards.length ? guards.map(e=>troopName(e)+' · '+dutyLabel(e)).join('\n') : 'No units are assigned to this post.';
+    confirm.textContent='Select guards';confirm.disabled=!guards.length;
+  }else if (context.action === 'guard') {
+    const count = eligibleGuards().length;
+    $('contextTitle').textContent = 'Guard the ' + postName(post);
+    $('contextInfo').textContent = plural(count,'unit') + ' will defend the marked radius until this post falls. On station: '+guardBonuses(post)+'.';
+    confirm.textContent = 'Commit guards';
+    confirm.disabled = !count;
+  } else {
+    const occupied = !!(post.claimed || post.builder);
+    $('contextTitle').textContent = 'Mana fountain';
+    const buildFree = p.mana.constructionAllowance - p.mana.constructionReserved;
+    $('contextInfo').textContent = 'Reserve ' + balance.constructionMana + ' mana/s from the city’s construction allowance for ' +
+      balance.buildSeconds + 's. Completion adds +' + balance.conduitIncome + ' mana/s for your army. Your commander moves into range to build.';
+    confirm.textContent = occupied ? 'Site claimed' : buildFree < balance.constructionMana ? 'Construction mana in use' : 'Build conduit';
+    confirm.disabled = occupied || !hero() || buildFree < balance.constructionMana;
+  }
+}
+
+function hint(p, commander) {
+  if (performance.now() < toastUntil) return toast;
+  if (mode === 'guard') return 'Choose your citadel or a friendly conduit.';
+  if (mode === 'ability') return 'Choose a landing point.';
+  if (mode === 'attackMove') return 'Choose an attack-move destination.';
+  if (p.recallUntil > state.time) return 'Recalling · move your commander to cancel.';
+  if (commander?.building) {
+    const site = entity(commander.building);
+    return 'Building conduit · ' + Math.max(0,(site?.finishAt ?? state.time) - state.time).toFixed(1) + 's';
+  }
+  if (commander?.buildTarget) return 'Commander en route to the fountain.';
+  if (p.respawn > state.time) return 'Commander returns in ' + Math.ceil(p.respawn-state.time) + 's.';
+  if (state.time < 120 && !p.harvested) return state.entities.some(e=>e.type==='soul') ?
+    'Select a courier and click a soul bundle to collect it.' : 'Left-click a creature to hunt with your commander.';
+  return '';
+}
+
+window.addEventListener('pointerdown',audio.unlock);
+window.addEventListener('keydown',audio.unlock);
+function alarm(){audio.cue('City',false,.6);}
+
+function hud() {
+  const p = self();
+  if (!p || !matched) return;
+  const city = own().find(e => e.type === 'city'), commander = hero(), mana = p.mana;
+  $('identity').textContent = p.name + ' · ' + p.race; $('identity').style.color = p.color;
+  $('health').value = city?.hp || 0; $('health').title = Math.ceil(city?.hp || 0) + ' / 460';
+  $('souls').textContent = p.souls; $('pop').textContent = p.pop + '/' + cap;
+  $('transit').textContent=own().reduce((sum,e)=>sum+(e.cargo?.value||0),0);
+  const receipt=p.lastDelivery;
+  $('deliveryNotice').textContent=receipt && state.time-receipt.time<4 ?
+    '+'+plural(receipt.value,'soul')+' delivered to your citadel' : '';
+  $('clock').textContent = state.players.filter(o=>o.alive).length + ' cities · ' + Math.floor(state.time/60) + ':' + String(Math.floor(state.time%60)).padStart(2,'0');
+  for (const key of ['income','active','reserved','free']) $(key).textContent = mana[key] + '/s';
+  $('buildReserved').textContent = mana.constructionReserved + '/s';
+  $('buildSupply').textContent = (mana.constructionAllowance - mana.constructionReserved) + ' / ' + mana.constructionAllowance + '/s';
+  $('free').classList.toggle('deficit',mana.free < 0);
+  $('strain').textContent = mana.free >= 0 ? '' : (mana.strained ? 'Mana strain active' : 'Strain in ' +
+    Math.max(0,Math.ceil(balance.graceSeconds - (state.time - mana.deficitSince))) + 's') + ' · deficit ' + (-mana.free) + '/s';
+  const picked = selection(), single = picked.length === 1 ? picked[0] : null;
+  $('selection').textContent = single ? (single.type === 'champion' ? 'Commander' : single.kind) + ' · 1 selected' : picked.length + ' selected';
+  const carriers=picked.filter(e=>e.cargo);
+  const collecting=single?.mode==='harvest' && entity(single.target);
+  $('ordersInfo').textContent=single?.cargo ? troopName(single)+' · '+plural(single.cargo.value,'soul')+' ('+originLabel(single.cargo)+') · '+(single.mode==='deliver'?'returning to city':'carrying') :
+    collecting ? 'Collecting '+plural(collecting.value??1,'soul')+' ('+originLabel(collecting)+')' :
+    single?.guardPost ? guardStatus(single) :
+    carriers.length ? plural(carriers.length,'courier')+' carrying '+plural(carriers.reduce((n,e)=>n+e.cargo.value,0),'soul') : single?.follow ? 'Following commander' : '';
+  $('unitActions').hidden=!p.alive || (!carriers.length && !single?.guardPost);
+  $('deliver').hidden=$('dropCargo').hidden=!carriers.length;
+  $('sacrifice').hidden=!single?.guardPost;
+  $('ability').textContent = factions[p.race][0] + (p.cooldown > 0 ? ' · ' + Math.ceil(p.cooldown)+'s' : ' [E]');
+  $('ability').disabled = p.cooldown > 0 || !commander || !p.alive;
+  const reason = recallReason(p,commander);
+  $('recall').textContent = 'Recall' + (reason ? ' · ' + reason : ' [Q]'); $('recall').disabled = !!reason;
+  $('follow').disabled = !eligibleGuards().length; $('guard').disabled = !eligibleGuards().length;
+  $('guard').setAttribute('aria-pressed', String(mode === 'guard' || context?.action === 'guard'));
+  $('ability').setAttribute('aria-pressed',String(mode === 'ability'));
+  const pending = p.queue[0];
+  $('queue').textContent = pending ? (pending.left <= 0 && !commander ? 'Awaiting commander respawn' :
+    'Summoning ' + factions[p.race][pending.slot+1] + ' · ' + Math.max(0,Math.ceil(pending.left)) + 's') +
+    (p.queue.length > 1 ? ' · ' + (p.queue.length - 1) + ' queued' : '') : 'Summons ready';
+  [...$('summons').children].forEach((button,i) => {
+    const reason = summonReason(i,p);button.disabled = !!reason;
+    if (button.lastChild.textContent !== reason) button.lastChild.textContent = reason;
+  });
+  const alertActive = p.alert && state.time-p.alert.time < balance.alertQuiet;
+  $('alert').hidden = !alertActive;
+  if (alertActive) {
+    $('alert').textContent = 'Your city is under attack · ' + Math.ceil(city?.hp || 0) + ' HP · Focus city';
+    if (alertStarted !== p.alert.started) {alertStarted = p.alert.started; alarm();}
+  }
+  $('hint').textContent = hint(p,commander);
+  updateContext();
+  if(lastPointer && !drag){hover=planet.pick(lastPointer.x,lastPointer.y);paintHover();}
+}
+
+function ability() {
+  if ($('ability').disabled) {tell(hero() ? 'Skill is cooling down.' : 'Awaiting commander respawn.');return;}
+  clearTarget();
+  if (self().race === 'Dragons') {mode='ability';hud();}
+  else command({action:'ability'});
+}
+function recall() {
+  const reason = recallReason(self(),hero());
+  if (reason) {tell('Recall · ' + reason);return;}
+  clearTarget();command({action:'recall'});
+}
+function targetGuard() {
+  clearTarget();
+  if (!eligibleGuards().length) {tell('Select non-garrisoned army units first.');return;}
+  toastUntil=0;mode='guard';hud();
+}
+$('ability').onclick=ability;
+$('recall').onclick=recall;
+$('follow').onclick=()=>{clearTarget();fieldOrder('follow');};
+$('guard').onclick=targetGuard;
+$('sacrifice').onclick=()=>{
+  const [unit]=selection();
+  if(selected.length===1 && unit?.guardPost)structureContext('sacrifice',unit);
+};
+for(const action of ['deliver','dropCargo'])$(action).onclick=()=>{
+  const ids=selection().filter(e=>e.cargo).map(e=>e.id);
+  if(ids.length)command({action,ids});
+};
+$('army').onclick=()=>choose('army');
+$('hero').onclick=()=>choose('hero');
+$('home').onclick=()=>planet.focus(self()?.home);
+$('alert').onclick=()=>{if(self()?.alert)planet.focus(self().home);};
+$('confirmOrder').onclick=async()=>{
+  if (!context) return;
+  const {action,target}=context;
+  if(action==='inspect'){const post=entity(target);if(post)changeSelection(stationed(post).map(e=>e.id),false);return;}
+  const ids=action==='guard'?eligibleGuards().map(e=>e.id):action==='sacrifice'?[target]:[];
+  const targetId=action==='sacrifice'?context.post:target;
+  context=null;hud();await command({action,target:targetId,ids});
+};
+$('cancelOrder').onclick=()=>{clearTarget();hud();};
+$('options').onclick=()=>$('menu').showModal();
+$('resume').onclick=()=>$('menu').close();
+$('exit').onclick=()=>action(leave);
+$('result').addEventListener('cancel',e=>e.preventDefault());
+$('returnMenu').onclick=async()=>{
+  try{await leave();}catch(e){$('resultDetail').textContent=e.message;}
+};
+$('rematch').onclick=async()=>{
+  if($('rematch').disabled)return;
+  const opts=replayOptions();
+  $('rematch').disabled=true;$('returnMenu').disabled=true;
+  try{await leave();await enterMatch(opts);}
+  catch(e){if($('result').open)$('resultDetail').textContent=e.message;else tell(e.message);}
+  finally{$('rematch').disabled=false;$('returnMenu').disabled=false;}
+};
+$('watch').onclick=()=>{watched=true;$('result').close();};
+function quality(){planet.setQuality(low?'low':'normal');$('quality').textContent='Graphics · '+(low?'Low':'Standard');}
+quality();
+$('quality').onclick=()=>{low=!low;localStorage.setItem('pray-quality',low?'low':'normal');quality();};
+function audioControls(){
+ for(const prefix of ['','guide-']){
+  const mute=$(prefix+'mute');
+  mute.textContent='Sound · '+(audio.settings.muted?'Muted':'On');
+  mute.onclick=()=>{audio.set('muted',!audio.settings.muted);audio.unlock();audioControls();};
+  for(const key of ['music','effects']){
+   const input=$(prefix+key);input.value=String(Math.round(audio.settings[key]*100));
+   input.oninput=()=>{audio.set(key,Number(input.value)/100);audio.unlock();audioControls();};
+  }
+ }
+}
+audioControls();
+
+window.addEventListener('keydown',e=>{
+  if (!matched || document.querySelector('dialog[open]') || e.repeat ||
+      e.target.closest?.('input, select, textarea, [contenteditable="true"]')) return;
+  const key=e.key.toLowerCase();
+  if (/^[1-9]$/.test(key) && !e.altKey && !e.metaKey) {
+    e.preventDefault();controlGroup(Number(key),e.ctrlKey);return;
+  }
+  if (e.ctrlKey || e.altKey || e.metaKey) return;
+  const keys={
+    c:()=>choose('hero'), h:()=>$('home').click(), e:ability, q:recall,
+    f:()=>fieldOrder('follow'), g:targetGuard, s:()=>fieldOrder('hold'),
+    a:()=>{clearTarget();mode='attackMove';toastUntil=0;hud();},
+    ' ':()=>$('alert').click(), escape:()=>{clearTarget();hud();}
+  };
+  if(Object.hasOwn(keys,key)){e.preventDefault();keys[key]();}
+});
+
+let drag, hover, lastPointer, hoverCourier;
+let courierPreview;
+function predictedCourier(bundle) {
+  const key=selected.join(',');
+  if(courierPreview?.snapshot!==state || courierPreview.target!==bundle.id || courierPreview.key!==key){
+    courierPreview={snapshot:state,target:bundle.id,key,unit:pickCourier(state,session.me,bundle,selected)};
+  }
+  return courierPreview.unit;
+}
+function intent(hit,shift=false) {
+  const commander=hero();
+  if (!hit || !self()?.alive || state.phase!=='playing')return null;
+  let target=entity(hit.entity?.id);
+  if(target?.type==='fountain' && target.claimed) target=entity(target.claimed)||target;
+  const point=hit.point, terrain=getTerrain(state.seed,state.players.length);
+  const blocked=label=>({action:'blocked',label});
+  if(mode==='guard')return guardPost(target)?{action:'guard',label:'Assign guards',target}:blocked('Choose your city or conduit');
+  if(mode==='ability'){
+    if(!commander)return blocked('Awaiting commander');
+    if(!terrain.isLand(point)||!terrain.direct(commander.pos,step(commander.pos,point,.48)))return blocked('Unreachable · choose a land crossing');
+    return {action:'ability',label:'Wingbeat · land here',point};
+  }
+  const army=selection();
+  function destination(action,label){
+    if(!army.length)return blocked('Select troops to move');
+    if(!terrain.isLand(point))return blocked('Unreachable · water');
+    if(!army.some(e=>guardAllows(e,action,{point})))return blocked('No reachable guard position');
+    return {action,label,point};
+  }
+  if(mode==='attackMove')return destination(mode,'Attack-move');
+  if(target?.owner===session.me){
+    if(mobile(target))return {action:'select',label:(shift?'Add ':'Select ')+(target.type==='champion'?'commander':target.kind),target};
+    return {action:'inspect',label:target.type==='city'?'Your citadel':target.kind,target};
+  }
+  if(shift)return null;
+  if(target?.type==='fountain'){
+    if(target.builder||target.claimed)return blocked('Fountain occupied');
+    return {action:'build',label:'Build conduit',target};
+  }
+  if(target?.type==='soul'){
+    const courier=predictedCourier(target);
+    return courier ? {action:'harvest',label:troopName(courier)+' · Collect '+plural(target.value??1,'soul')+' ('+originLabel(target)+')',target,courier} :
+      blocked('Select an available courier');
+  }
+  if(target){
+    if(!army.length)return blocked('Select troops to attack');
+    if(!army.some(e=>guardAllows(e,'attack',{target:target.id})))return blocked('Outside guard reach');
+    return {action:'attack',label:'Attack '+target.kind,target};
+  }
+  return destination('move','Move here');
+}
+function paintHover() {
+  const tip=$('hoverAction');
+  if (!lastPointer || !matched || drag?.moved || document.querySelector('dialog[open]')){
+    hoverCourier=null;tip.hidden=true;canvas.dataset.action=drag?.moved && drag.button===2?'rotate':'';
+    return;
+  }
+  const choice=intent(hover,lastPointer.shiftKey);
+  hoverCourier=choice?.courier?.id;
+  canvas.dataset.action=choice?.action||'';
+  tip.hidden=!choice;
+  if(!choice)return;
+  tip.textContent=choice.label;tip.dataset.action=choice.action;
+  tip.style.left=Math.max(4,Math.min(lastPointer.x+15,window.innerWidth-tip.offsetWidth-8))+'px';
+  tip.style.top=Math.max(4,Math.min(lastPointer.y+17,window.innerHeight-tip.offsetHeight-8))+'px';
+}
+canvas.onpointerleave=()=>{hover=null;lastPointer=null;paintHover();};
+canvas.oncontextmenu=e=>e.preventDefault();
+canvas.onpointerdown=e=>{
+  if(!matched || ![0,2].includes(e.button))return;
+  drag={id:e.pointerId,x:e.clientX,y:e.clientY,lastX:e.clientX,lastY:e.clientY,add:e.shiftKey,button:e.button,moved:false};
+  canvas.setPointerCapture(e.pointerId);
+};
+canvas.onpointermove=e=>{
+  if(!matched)return;
+  hover=planet.pick(e.clientX,e.clientY);aim=hover?.point;
+  lastPointer={x:e.clientX,y:e.clientY,shiftKey:e.shiftKey};paintHover();
+  if(!drag || drag.id!==e.pointerId)return;
+  if(Math.hypot(e.clientX-drag.x,e.clientY-drag.y)>4)drag.moved=true;
+  if(drag.moved && drag.button===0){
+    const b=$('dragbox');b.hidden=false;
+    Object.assign(b.style,{left:Math.min(drag.x,e.clientX)+'px',top:Math.min(drag.y,e.clientY)+'px',width:Math.abs(e.clientX-drag.x)+'px',height:Math.abs(e.clientY-drag.y)+'px'});
+  }else if(drag.moved)planet.rotate(e.clientX-drag.lastX,e.clientY-drag.lastY);
+  drag.lastX=e.clientX;drag.lastY=e.clientY;if(drag.moved)paintHover();
+};
+canvas.onpointercancel=()=>{drag=null;$('dragbox').hidden=true;};
+
+function structureContext(action,target) {
+  context={action,target:target.id,post:target.guardPost};mode='';toastUntil=0;hud();
+}
+canvas.onpointerup=e=>{
+  if(!drag || drag.id!==e.pointerId)return;
+  if(!drag.moved && Math.hypot(e.clientX-drag.x,e.clientY-drag.y)>4)canvas.onpointermove(e);
+  const d=drag;drag=null;$('dragbox').hidden=true;
+  if(d.moved){
+    if(d.button===0){
+      const displayed=planet.entities || own();
+      const ids=displayed.filter(o=>o.owner===session.me && mobile(o)).filter(o=>{
+        const s=planet.screen(o.pos);
+        return s.visible && (s.x-d.x)*(s.x-e.clientX)<=0 && (s.y-d.y)*(s.y-e.clientY)<=0;
+      }).map(o=>o.id);
+      changeSelection(ids,d.add);
+    }
+    paintHover();return;
+  }
+  if(d.button!==0)return;
+  const pick=planet.pick(e.clientX,e.clientY);
+  if(e.altKey&&pick?.entity&&['mob','unit','champion'].includes(pick.entity.type)){
+   audio.selection(pick.entity);tell(pick.entity.kind+' · '+Math.ceil(pick.entity.hp)+' HP');return;
+  }
+  const choice=intent(pick,d.add);
+  if(!choice)return;
+  const {action,label,target,point}=choice;
+  if(action==='blocked'){tell(label);return;}
+  if(action==='select'){changeSelection([target.id],d.add);return;}
+  if(action==='inspect'){
+    if(guardPost(target)){selected=[];structureContext('inspect',target);}
+    else {audio.selection(target);tell(label);}
+    return;
+  }
+  if(action==='build'||action==='guard'){structureContext(action,target);return;}
+  clearTarget();hud();
+  if(action==='harvest'){command({action,target:target.id,ids:[...selected]});return;}
+  if(action==='ability'){command({action,point});return;}
+  fieldOrder(action,target?{target:target.id}:{point});
+};
+canvas.addEventListener('wheel',e=>{if(matched){e.preventDefault();planet.zoom(Math.exp(-e.deltaY*.001));}},{passive:false});
+
+let lastDraw=0, previewPath;
+function frame(now){
+  requestAnimationFrame(frame);
+  if(document.hidden || now-lastDraw<(matched?(low?32:15):65))return;
+  lastDraw=now;
+  if(!matched){planet.draw(showcase,null,[]);return;}
+  const f=Math.min(1,(now-received)/200);
+  const entities=state.entities.map(e=>{
+    const old=previous.get(e.id);
+    if (!old || dist(old,e.pos)>.4) return e;
+    return {...e,pos:norm(e.pos.map((n,i)=>old[i]*(1-f)+n*f))};
+  });
+  const time = state.phase === 'playing' ? state.time + Math.min((now - received)/1000,.2) : state.time;
+  const drawingSelection=context?.action==='inspect'?[...selected,context.target]:selected;
+  planet.draw({...state,entities,time},session.me,drawingSelection);
+  if(hoverCourier){
+    const courier=entities.find(e=>e.id===hoverCourier);
+    if(courier)planet.drawRange(courier.pos,.055,'#b9f5df');
+  }
+  if(mode==='ability' && aim && hero()){
+    const landing=step(hero().pos,aim,.48);
+    const terrain=getTerrain(state.seed,state.players.length);
+    const valid=terrain.isLand(aim)&&terrain.direct(hero().pos,landing);
+    planet.drawRoute(hero().pos,landing,valid?'#faf0bccc':'#ed997ccc',true);
+    planet.drawRange(landing,.045,valid?'#efe6a6':'#ed997c');
+  }
+  if(mode==='attackMove' && aim){
+    if(previewPath?.target!==aim || previewPath.snapshot!==state || previewPath.ids!==selected){
+      const leader=selection().find(e=>guardAllows(e,'attackMove',{point:aim}));
+      const points=!leader?[]:leader.guardPost?guardRoute(state,leader,aim):getTerrain(state.seed,state.players.length).route(leader.pos,aim);
+      previewPath={target:aim,snapshot:state,ids:selected,origin:leader?.pos,points};
+    }
+    let origin=previewPath.origin;
+    for(const waypoint of previewPath.points){planet.drawRoute(origin,waypoint,'#faf0bccc',true);origin=waypoint;}
+  }
+  const guardPreview=context?.action==='guard'?entity(context.target):mode==='guard'?hover?.entity:null;
+  if(guardPost(guardPreview))planet.drawRange(guardPreview.pos,balance.guardRadius,'#f2d48e');
+}
+requestAnimationFrame(frame);
+requestAnimationFrame(() => requestAnimationFrame(() => {
+  const ready=performance.mark('pray-lobby-ready');
+  if(new URLSearchParams(location.search).has('timings')){
+    const metric=document.createElement('output');
+    metric.style.cssText='position:fixed;bottom:0;right:0;padding:4px 8px;background:#112323;color:white;z-index:5;font:14px system-ui';
+    metric.textContent='Lobby ready in '+Math.round(ready.startTime)+' ms';
+    document.body.append(metric);
+  }
+}));
+if(session)poll(++pollGeneration);

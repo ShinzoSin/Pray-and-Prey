@@ -4,7 +4,8 @@ import { once } from 'node:events';
 import { createServer } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { start, order, tick, view } from './dist/sim.mjs';
+import { start, order, tick, view, dist, balance } from './dist/sim.mjs';
+import {getTerrain} from './dist/terrain.mjs';
 import { api as dispatch, memoryStore } from './api.mjs';
 
 const races = ['Humans', 'Dragons', 'Demons', 'Gnomes', 'Shapeshifters'];
@@ -28,6 +29,14 @@ function advance(room, seconds) {
   for (let i = 0; i < Math.ceil(seconds / dt); i++) tick(room, dt);
 }
 
+// Seed already-established territory for the full-roster and full-cap stress fixtures.
+function ownedSites(room,p,count){
+ for(let i=0;i<count;i++){
+  const site={id:'fixture-'+p.id+'-'+i,type:'conduit',kind:'Mana conduit',owner:p.id,
+   pos:[...p.home],hp:180,maxHp:180,builtAt:0};
+  room.entities.push(site);
+ }
+}
 function simulationChecks() {
   for (let size = 2; size <= 5; size++) {
     const room = makeMatch(races.slice(0, size));
@@ -55,6 +64,7 @@ function simulationChecks() {
   const room = makeMatch();
   for (const player of room.players) {
     player.souls = 100;
+    ownedSites(room,player,1);
     for (let slot = 0; slot < 3; slot++) order(room, player.id, { action: 'summon', slot });
   }
   advance(room, 45);
@@ -112,6 +122,7 @@ function simulationChecks() {
   const siege = makeMatch();
   for (const p of siege.players) {
     p.souls = 100;
+    ownedSites(siege,p,5);
     const slot = p === siege.players[0] ? 2 : 0;
     while (order(siege, p.id, { action: 'summon', slot })) {}
     assert.equal(p.pop, 12);
@@ -121,7 +132,7 @@ function simulationChecks() {
   const city = siege.entities.find(e => e.type === 'city' && e.owner === defender.id);
   const rams = siege.entities.filter(e => e.owner === attacker.id && e.kind === 'Ram');
   assert.equal(rams.length, 6);
-  const defendingArmy = siege.entities.filter(e => e.owner === defender.id && e.type !== 'city');
+  const defendingArmy = siege.entities.filter(e => e.owner === defender.id && ['champion','unit'].includes(e.type));
   assert.ok(order(siege, defender.id, { action: 'move', ids: defendingArmy.map(e => e.id), point: siege.players[3].home }));
   const benchmarkStart = performance.now();
   advance(siege, 10);
@@ -251,6 +262,183 @@ async function httpChecks() {
   }
 }
 
+function strategicChecks(){
+ const arena=()=>{const r=makeMatch(['Humans','Dragons']);r.entities=r.entities.filter(e=>e.type!=='mob');return r;};
+ const find=(r,type,owner)=>r.entities.find(e=>e.type===type&&(!owner||e.owner===owner));
+ for(let size=2;size<=5;size++){
+  const r=makeMatch(races.slice(0,size));
+  for(const p of r.players){
+   const distances=r.entities.filter(e=>e.type==='fountain').map(e=>dist(e.pos,p.home));
+   assert.ok(distances.some(d=>Math.abs(d-.54)<.0001));
+   assert.equal(p.mana.income,4);
+  }
+ }
+ const r=arena(),[a,b]=r.players,h=find(r,'champion',a.id),enemy=find(r,'champion',b.id);
+ const site=find(r,'fountain');h.pos=[...site.pos];enemy.pos=[...site.pos];a.souls=b.souls=20;
+ assert.ok(order(r,a.id,{action:'build',target:site.id}));
+ assert.equal(a.souls,20);assert.equal(site.builder,a.id);assert.equal(a.mana.constructionReserved,1);
+ assert.ok(!order(r,b.id,{action:'build',target:site.id}));assert.equal(b.souls,20);
+ assert.ok(order(r,a.id,{action:'move',ids:[h.id],point:a.home}));
+ assert.equal(a.souls,20);assert.ok(!site.builder);
+ enemy.pos=[...b.home];order(r,a.id,{action:'build',target:site.id});
+ // Rehydrate midway through a channel as the hosted store does on every request.
+ advance(r,2);const resumed=structuredClone(r);advance(resumed,2.5);
+ assert.equal(resumed.entities.filter(e=>e.type==='conduit').length,1);
+ assert.equal(resumed.players[0].mana.income,7);advance(r,2.5);
+ const post=find(r,'conduit',a.id);
+ assert.ok(order(r,a.id,{action:'summon',slot:2}));
+ assert.ok(order(r,a.id,{action:'summon',slot:2}));
+ assert.equal(a.mana.reserved,6);assert.ok(!order(r,a.id,{action:'summon',slot:1}));
+ advance(r,7.2);const troop=find(r,'unit',a.id);
+ assert.ok(troop.follow&&dist(h.pos,troop.pos)<.2);assert.equal(a.mana.active,3);
+ order(r,a.id,{action:'guard',ids:[troop.id],target:post.id});advance(r,2);
+ assert.ok(troop.onPost);assert.ok(!order(r,a.id,{action:'follow',ids:[troop.id]}));
+ order(r,a.id,{action:'group',slot:1,ids:[troop.id,h.id,enemy.id]});
+ assert.deepEqual(new Set(a.groups[1]),new Set([troop.id,h.id]));
+ post.hp=0;tick(r,.1);
+ assert.equal(a.mana.free,-2);assert.ok(!a.mana.strained&&!troop.guardPost&&!site.claimed);
+ advance(r,10.2);assert.ok(a.mana.strained);
+ assert.ok(order(r,a.id,{action:'build',target:site.id}));advance(r,4.2);
+ assert.equal(a.mana.free,1);assert.ok(!a.mana.strained);
+ // A rival can claim the same source after destroying the replacement.
+ find(r,'conduit',a.id).hp=0;tick(r,.1);enemy.pos=[...site.pos];
+ for(const e of r.entities.filter(e=>e.owner===a.id&&['unit','champion'].includes(e.type)))e.pos=[...a.home];
+ order(r,b.id,{action:'build',target:site.id});advance(r,4.2);
+ assert.equal(find(r,'conduit',b.id).site,site.id);assert.equal(b.mana.income,7);
+ const duel=arena(),p=duel.players[0],commander=find(duel,'champion',p.id),foe=find(duel,'champion',duel.players[1].id);
+ p.souls=10;
+ for(let i=0;i<3;i++)assert.ok(order(duel,p.id,{action:'summon',slot:0}));
+ advance(duel,10);const [guard,follower,distant]=duel.entities.filter(e=>e.type==='unit');
+ const home=find(duel,'city',p.id);
+ order(duel,p.id,{action:'guard',ids:[guard.id],target:home.id});
+ commander.pos=[0,1,0];follower.pos=[0,1,0];distant.follow=false;distant.pos=[0,0,1];
+ order(duel,p.id,{action:'group',slot:2,ids:[guard.id,follower.id]});
+ assert.ok(order(duel,p.id,{action:'hold',ids:[guard.id,follower.id]}));assert.equal(guard.guardPost,home.id);
+ order(duel,p.id,{action:'follow',ids:[follower.id]});
+ assert.ok(order(duel,p.id,{action:'recall'}));foe.pos=[...commander.pos];
+ order(duel,foe.owner,{action:'attack',ids:[foe.id],target:commander.id});tick(duel,.1);
+ assert.equal(p.recallUntil,0);assert.equal(p.recallReady,0);
+ foe.pos=[...duel.players[1].home];order(duel,foe.owner,{action:'hold',ids:[foe.id]});
+ assert.ok(order(duel,p.id,{action:'recall'}));
+ const returning=structuredClone(duel);advance(returning,2.2);
+ const recalled=returning.entities.find(e=>e.id===commander.id);assert.ok(dist(recalled.pos,p.home)<.2);
+ advance(duel,2.2);assert.ok(p.recallReady>duel.time);assert.ok(dist(follower.pos,p.home)<.25);
+ assert.ok(dist(distant.pos,p.home)>1);assert.ok(guard.guardPost);assert.ok(follower.follow);
+ assert.deepEqual(new Set(p.groups[2]),new Set([guard.id,follower.id]));
+ // Compare a guardian's incoming and outgoing strikes with identical unassigned troops.
+ const skirmish=(garrison)=>{
+  const sk=arena(),[owner,challenger]=sk.players;
+  const city=find(sk,'city',owner.id),attacker=find(sk,'champion',challenger.id);
+  order(sk,owner.id,{action:'summon',slot:0});advance(sk,3.2);
+  const defender=find(sk,'unit',owner.id);
+  defender.pos=[...city.pos];attacker.pos=[...city.pos];
+  for(const e of sk.entities) e.cool=20;
+  defender.cool=attacker.cool=0;
+  if(garrison)order(sk,owner.id,{action:'guard',ids:[defender.id],target:city.id});
+  else order(sk,owner.id,{action:'attack',ids:[defender.id],target:attacker.id});
+  order(sk,challenger.id,{action:'attack',ids:[attacker.id],target:defender.id});
+  const hp=defender.hp,enemyHp=attacker.hp;tick(sk,.1);
+  return [hp-defender.hp,enemyHp-attacker.hp];
+ };
+ const ordinary=skirmish(false),fortified=skirmish(true);
+ assert.ok(Math.abs(fortified[0]-ordinary[0]*balance.guardProtection)<1e-6);
+ assert.ok(Math.abs(fortified[1]-ordinary[1]*balance.guardDamage)<1e-6);
+ for(const race of races){
+  const zone=makeMatch([race,'Humans','Gnomes']),[caster,watcher,hidden]=zone.players;
+  const casterHero=find(zone,'champion',caster.id),observer=find(zone,'champion',watcher.id);
+  observer.pos=[...casterHero.pos];assert.ok(order(zone,caster.id,{action:'ability',point:casterHero.pos}));
+  assert.equal(view(zone,watcher.id).entities.find(e=>e.id===casterHero.id)?.castAt,zone.time);
+  assert.ok(!view(zone,hidden.id).entities.some(e=>e.id===casterHero.id));
+ }
+ console.log('PASS guard combat modifiers and fog-filtered skill poses for all races');
+ const nursery=arena(),mother=nursery.players[0],first=find(nursery,'champion',mother.id);
+ assert.ok(order(nursery,mother.id,{action:'summon',slot:0}));first.hp=0;tick(nursery,.1);
+ advance(nursery,5);assert.equal(mother.queue[0].left,0);assert.equal(mother.mana.reserved,1);
+ assert.ok(!order(nursery,mother.id,{action:'summon',slot:0}));advance(nursery,8);
+ assert.equal(nursery.entities.filter(e=>e.type==='unit').length,1);
+ assert.equal(mother.mana.reserved,0);assert.equal(mother.mana.active,1);assert.equal(mother.souls,1);
+ console.log('PASS fountain fairness, contested construction and mana release, ownership transfer, upkeep and strain recovery');
+ console.log('PASS commander summons, respawn queue, group ownership, follow, garrison release, recall interruption and reconnect');
+}
+
+function coastalChecks(){
+ const r=makeMatch(['Dragons','Gnomes']),t=getTerrain(r.seed,2),[p,g]=r.players;
+ r.entities=r.entities.filter(e=>e.type!=='mob');
+ const shore=t.faces.find(f=>f.land&&f.neighbors.some(n=>!t.faces[n.id].land));
+ const water=t.faces[shore.neighbors.find(n=>!t.faces[n.id].land).id];
+ const portal=shore.neighbors.find(n=>n.id===water.id).portal;
+ const coast=shore.p.map((v,i)=>v*.07+portal[i]*.93);
+ const point=coast.map(v=>v/Math.hypot(...coast));
+ const gnome=r.entities.find(e=>e.type==='champion'&&e.owner===g.id);
+ gnome.pos=point;assert.ok(!order(r,g.id,{action:'ability'}));
+ const dragon=r.entities.find(e=>e.type==='champion'&&e.owner===p.id);
+ dragon.pos=shore.p;assert.ok(!order(r,p.id,{action:'ability',point:water.p}));
+ const beyond=t.faces.find(f=>f.land&&dist(f.p,shore.p)>.28&&dist(f.p,shore.p)<.48&&!t.direct(shore.p,f.p));
+ if(beyond)assert.ok(!order(r,p.id,{action:'ability',point:beyond.p}));
+ let goal=t.faces.find(f=>f.land&&dist(shore.p,f.p)<1.4&&!t.direct(shore.p,f.p)).p;
+ gnome.pos=g.home;assert.ok(order(r,p.id,{action:'move',ids:[dragon.id],point:goal}));
+ for(let i=0;i<480&&dist(dragon.pos,goal)>.009;i++){tick(r,.1);assert.ok(t.isLand(dragon.pos));}
+ assert.ok(dist(dragon.pos,goal)<.01,'movement finishes a water detour');
+ // Stress-test a hypothetical coastal capital rather than relying only on the generous opening island.
+ p.home=point;r.entities.find(e=>e.owner===p.id&&e.type==='city').pos=point;
+ dragon.pos=t.nearestLand(g.home,.1);p.souls=4;
+ for(let i=0;i<4;i++)order(r,p.id,{action:'summon',slot:0});
+ dragon.pos=goal;advance(r,13);
+ const squad=r.entities.filter(e=>e.type==='unit'&&e.owner===p.id);
+ assert.equal(squad.length,4);
+ for(const e of squad)e.pos=[...goal];dragon.pos=goal;
+ assert.ok(order(r,p.id,{action:'recall'}));advance(r,2.2);
+ for(const e of [dragon,...squad]){assert.ok(t.isLand(e.pos));assert.ok(dist(e.pos,point)<.4);}
+ console.log('PASS water-rejected skills, coastal workshop footprint, ground detour and coastal squad recall');
+}
+function reportAndConstructionChecks(){
+ const r=makeMatch(['Humans','Dragons','Gnomes']);
+ r.entities=r.entities.filter(e=>e.type!=='mob');
+ const [p,enemy]=r.players,h=r.entities.find(e=>e.type==='champion'&&e.owner===p.id);
+ const city=r.entities.find(e=>e.type==='city'&&e.owner===p.id);
+ const site=r.entities.find(e=>e.type==='fountain');
+ const orderAs=(action,data={})=>order(r,p.id,{action,...data});
+ // Two earned souls plus the starting allowance, all spent on four one-mana units.
+ for(let i=0;i<2;i++){
+  const soul={id:'reward'+i,type:'soul',pos:h.pos,owner:null,hp:1,maxHp:1};
+  r.entities.push(soul);
+  assert.ok(orderAs('harvest',{target:soul.id}));advance(r,1.5);
+ }
+ for(let i=0;i<4;i++){
+  const cmd={slot:0,orderId:'summon-'+i};assert.ok(orderAs('summon',cmd));assert.ok(orderAs('summon',cmd));
+ }
+ assert.ok(!orderAs('summon',{slot:0}));
+ advance(r,13);assert.equal(p.souls,0);assert.equal(p.mana.active,4);
+ const units=r.entities.filter(e=>e.type==='unit'&&e.owner===p.id);
+ const ids=units.map(e=>e.id);assert.equal(ids.length,4);
+ assert.ok(orderAs('group',{ids,slot:1}));assert.ok(orderAs('guard',{ids,target:city.id}));
+ h.pos=site.pos;assert.ok(orderAs('build',{target:site.id}));
+ assert.equal(p.mana.constructionReserved,1);assert.equal(p.mana.free,0);
+ assert.ok(orderAs('hold',{ids:[h.id]}));assert.equal(p.mana.constructionReserved,0);
+ assert.ok(orderAs('build',{target:site.id}));advance(r,4.2);
+ assert.equal(p.mana.constructionReserved,0);assert.equal(p.souls,0);
+ assert.equal(p.mana.income,7);
+ const conduit=r.entities.find(e=>e.type==='conduit');conduit.hp=0;tick(r,.1);
+ assert.ok(orderAs('build',{target:site.id}));advance(r,4.2);
+ assert.equal(p.mana.income,7);assert.equal(p.mana.constructionReserved,0);
+ const lake=getTerrain(r.seed,3).faces.find(f=>!f.land).p;
+ const goal=h.goal;assert.ok(!orderAs('move',{ids:[h.id],point:lake}));assert.deepEqual(h.goal,goal);
+ city.hp=0;tick(r,.1);const eliminatedAt=r.time;
+ assert.equal(r.phase,'playing');assert.ok(!r.entities.some(e=>e.owner===p.id));
+ r.entities.find(e=>e.type==='city'&&e.owner===enemy.id).hp=0;tick(r,.1);
+ const report=view(r,p.id).report;
+ assert.deepEqual(report.map(row=>row.placement),[1,2,3]);
+ const last=report.find(row=>row.id===p.id);
+ assert.deepEqual([last.units,last.peakUnits,last.sources,last.peakSources],[4,4,1,2]);
+ assert.deepEqual([last.startingSouls,last.harvested,last.spent,last.souls],[2,2,4,0]);
+ assert.equal(last.actions,11);assert.equal(last.seconds,eliminatedAt);assert.equal(last.apm,11*60/eliminatedAt);
+ assert.deepEqual(view(JSON.parse(JSON.stringify(r)),p.id).report,report);
+ console.log('PASS zero-soul, full-upkeep construction, interruption and recovery; report totals, placements, retry-safe APM and spectator reconnect');
+}
+
 simulationChecks();
+strategicChecks();
+reportAndConstructionChecks();
+coastalChecks();
 await reconnectDuringSiege();
 await httpChecks();

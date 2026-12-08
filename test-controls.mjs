@@ -1,0 +1,295 @@
+import {createSoundscape} from './dist/audio.js';
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {runInNewContext} from 'node:vm';
+import * as sim from './dist/sim.mjs';
+import {getTerrain} from './dist/terrain.mjs';
+import {webcrypto} from 'node:crypto';
+
+// Drive the shipped client handlers with a deterministic projection and the live simulation.
+const room = {phase:'lobby',code:'TEST',seed:31,players:[
+  {id:'me',race:'Humans',name:'Fixture',color:'#ac8',ready:true},
+  {id:'foe',race:'Dragons',name:'Rival',color:'#f85',ready:true}
+]};
+sim.start(room);
+const [player] = room.players;
+const hero = room.entities.find(e=>e.owner==='me' && e.type==='champion');
+const home = room.entities.find(e=>e.owner==='me' && e.type==='city');
+const unit = (id,pos) => ({id,pos,type:'unit',kind:'Warden',slot:0,owner:'me',hp:90,maxHp:90,cool:0});
+const a = unit('a',sim.norm([1,.41,.24]));
+const b = unit('b',sim.norm([1,.5,.17]));
+const c = unit('c',sim.norm([1,-.51,.20]));
+const hidden = unit('hidden',sim.norm([-1,.41,.24]));
+const enemy = {...unit('enemy',sim.norm([1,.45,.2])),owner:'foe'};
+hero.pos = sim.norm([1,-.36,-.31]);
+room.entities.push(a,b,c,hidden,enemy);
+sim.tick(room,.01);
+
+const nodes = new Map(), keyHandlers = {}, commands = [], focusCalls = [], rotations = [];
+const picks = new Map();
+let scheduled = null;
+class Element {
+  constructor(){this.children=[];this.style={};this.dataset={};this.attrs={};this.classList={toggle(){}};this.hidden=false;this.events={};this.offsetWidth=90;this.offsetHeight=25;}
+  get lastChild(){return this.children.at(-1);}
+  append(...items){this.children.push(...items);}
+  replaceChildren(...items){this.children=items;}
+  setAttribute(k,v){this.attrs[k]=v;}
+  addEventListener(name,fn){this.events[name]=fn;}
+  showModal(){this.open=true;}
+  close(){this.open=false;}
+  setPointerCapture(){}
+  closest(){return null;}
+  click(){if(!this.disabled)return this.onclick?.();}
+}
+class Planet {
+  setQuality(){}
+  focus(pos){focusCalls.push(pos);}
+  rotate(x,y){rotations.push([x,y]);}
+  screen(pos){return {x:400+200*pos[1],y:300+200*pos[2],visible:pos[0]>=0};}
+  pick(x,y){const item=picks.get(x+','+y);return {point:item?.pos || sim.norm([1,(x-400)/200,(y-300)/200]),entity:item};}
+}
+const node = id => {if(!nodes.has(id))nodes.set(id,new Element());return nodes.get(id);};
+const storage = new Map([['pray-session', JSON.stringify({token:'fixture',me:'me',code:'TEST',entry:{name:'Fixture',race:'Humans',mode:'private'}})]]);
+const stored={getItem:k=>storage.get(k),removeItem:k=>storage.delete(k),setItem:(k,v)=>storage.set(k,v)};
+const entries=[];
+let left=0,dropAck=false;
+const env = {
+  ...sim,createSoundscape,getTerrain,crypto:webcrypto,Planet,mountLobby:()=>({show(){},hide(){},error(){},update(){}}),
+  document:{getElementById:node,createElement:()=>new Element(),createTextNode:text=>({textContent:text}),querySelector:()=>[...nodes.values()].find(n=>n.open)},
+  window:{innerWidth:1000,innerHeight:720,addEventListener:(key,fn)=>keyHandlers[key]=fn},localStorage:stored,sessionStorage:stored,
+  setTimeout:resolve=>{scheduled=resolve;},requestAnimationFrame(){},performance,
+  fetch:async(path,options)=>{
+    let result;
+    if(path==='/api/state')result=structuredClone(sim.view(room,'me'));
+    if(path==='/api/leave'){left++;result={ok:true};}
+    if(path==='/api/enter'){entries.push(JSON.parse(options.body));result={token:'new-game',me:'me',code:'NEW'};}
+    if(path==='/api/order'){
+      const order=JSON.parse(options.body);commands.push(order);
+      if(!sim.order(room,'me',order))return {ok:false,status:409,json:async()=>({error:player.orderError})};
+      if(dropAck){dropAck=false;return {ok:false,status:503,json:async()=>({error:'Temporary upstream failure'})};}
+      result={ok:true};
+    }
+    return {ok:true,json:async()=>result};
+  }
+};
+const client=await readFile(new URL('./dist/client.js',import.meta.url),'utf8');
+runInNewContext(client.replace(/^import .*;$/gm,''),env,{filename:'dist/client.js'});
+const settle=()=>new Promise(resolve=>setImmediate(resolve));
+const refresh=async()=>{scheduled();await settle();};
+const key=async(key,more={})=>{keyHandlers.keydown({key,target:new Element(),preventDefault(){},...more});await settle();};
+const canvas=node('world');
+function gesture(button,start,end,shiftKey=false) {
+  const make=([clientX,clientY])=>({pointerId:1,button,clientX,clientY,shiftKey});
+  canvas.onpointerdown(make(start));canvas.onpointermove(make(end));canvas.onpointerup(make(end));
+}
+await settle();
+assert.equal(node('selection').textContent,'Commander · 1 selected');
+gesture(0,[0,0],[550,360]);
+await key('1',{ctrlKey:true});
+assert.deepEqual(player.groups[1].sort(),[a.id,b.id,c.id,hero.id].sort());
+gesture(0,[460,320],[540,360]);
+assert.equal(node('selection').textContent,'2 selected');
+picks.set('310,335',c);
+gesture(0,[310,335],[310,335],true);
+await key('2',{ctrlKey:true});
+assert.deepEqual(player.groups[2].sort(),['a','b','c']);
+const preRotate=commands.length;
+gesture(2,[20,20],[90,50]);
+assert.equal(rotations.length,1);
+assert.equal(commands.length,preRotate);
+await key('1');await key('1');
+assert.equal(node('selection').textContent,'4 selected');
+assert.deepEqual(focusCalls.at(-1),hero.pos);
+await key('2');
+await key('f');
+assert.equal(commands.at(-1).action,'follow');
+assert.deepEqual(commands.at(-1).ids,['a','b','c']);
+assert.equal(a.follow,true);
+await key('g');
+picks.set('400,300',home);
+gesture(0,[400,300],[400,300]);
+assert.equal(node('context').hidden,false);
+assert.match(node('contextInfo').textContent,/3 units.*50% more damage.*45% less/);
+await node('confirmOrder').click();await refresh();
+assert.equal(a.guardPost,home.id);
+gesture(0,[400,300],[400,300]);
+assert.match(node('contextTitle').textContent,/Citadel.*3 guards/);
+assert.match(node('contextInfo').textContent,/Warden/);
+await node('confirmOrder').click();
+assert.equal(node('selection').textContent,'3 selected');
+for(const [i,guard] of [a,b,c].entries())guard.pos=sim.norm([1,.088*Math.cos(i*2),.088*Math.sin(i*2)]);
+sim.tick(room,.1);await refresh();
+const beforeForbidden=commands.length;
+await key('f');await key('q');
+assert.equal(commands.length,beforeForbidden);
+await key('s');
+assert.deepEqual(commands.at(-1).ids,['a','b','c']);
+gesture(0,[415,303],[415,303]);await settle();
+assert.equal(commands.at(-1).action,'move');
+assert.deepEqual(commands.at(-1).ids,['a','b','c']);
+await key('1');
+const beforeShortRight=commands.length;
+gesture(2,[150,150],[150,150]);await settle();
+assert.equal(commands.length,beforeShortRight);
+gesture(0,[150,150],[150,150]);
+await settle();
+assert.deepEqual(commands.at(-1).ids,[hero.id]);
+assert.match(node('hint').textContent,/3 guards stayed/);
+await key('q');await refresh();
+assert.ok(player.recallUntil>room.time);
+assert.match(node('recall').textContent,/Channeling/);
+await key('e');await refresh();
+assert.equal(hero.castAt,room.time);
+const site=room.entities.find(e=>e.type==='fountain' && sim.view(room,'me').entities.some(o=>o.id===e.id));
+picks.set('510,250',site);
+gesture(0,[510,250],[510,250]);
+assert.match(node('contextInfo').textContent,/1 mana\/s.*construction allowance.*4s.*\+3 mana\/s/);
+await node('confirmOrder').click();
+assert.equal(commands.at(-1).action,'build');
+assert.equal(hero.buildTarget,site.id);
+player.alert={started:room.time,time:room.time,pos:home.pos};
+await refresh();
+assert.match(node('alert').textContent,/under attack.*HP.*Focus city/);
+const beforeFocus=commands.length;
+node('alert').click();
+assert.deepEqual(focusCalls.at(-1),home.pos);
+assert.equal(commands.length,beforeFocus);
+await key('s',{target:{closest:()=>({})}});
+assert.equal(commands.length,beforeFocus);
+await key('c');
+const ocean=getTerrain(room.seed,room.players.length).faces.find(f=>!f.land && f.p[0]>.2).p;
+const water=[400+200*ocean[1]/ocean[0],300+200*ocean[2]/ocean[0]];
+gesture(0,water,water);
+assert.equal(canvas.dataset.action,'blocked');
+assert.match(node('hint').textContent,/water/);
+assert.equal(commands.length,beforeFocus);
+node('options').click();node('resume').click();
+assert.equal(commands.length,beforeFocus);
+
+const neutral=sim.view(room,'me').entities.find(e=>e.type==='mob');
+picks.set('420,160',neutral);
+gesture(0,[420,160],[420,160]);
+await settle();
+assert.equal(canvas.dataset.action,'attack');
+assert.equal(commands.at(-1).target,neutral.id);
+const soul={id:'fixture-soul',kind:'Soul',type:'soul',owner:null,pos:[...hero.pos],hp:1,maxHp:1};
+room.entities.push(soul);await refresh();
+picks.set('350,220',soul);
+gesture(0,[350,220],[350,220]);
+await settle();
+assert.equal(canvas.dataset.action,'harvest');
+assert.equal(commands.at(-1).action,'harvest');
+assert.equal(new Set(commands.map(c=>c.orderId)).size,commands.length);
+assert.ok(commands.every(c=>c.orderId));
+const actionsBeforeRetry=player.actions, sendsBeforeRetry=commands.length;
+dropAck=true;
+gesture(0,[150,150],[150,150]);await settle();
+assert.equal(commands.length,sendsBeforeRetry+2);
+assert.equal(commands.at(-2).orderId,commands.at(-1).orderId);
+assert.equal(player.actions,actionsBeforeRetry+1);
+
+// A mixed selection previews the same courier the server chooses, even with
+// a commander in the group. Only foreign bundles occupy the cargo slot.
+const courier={...unit('e9101',sim.norm([1,.05,.34])),kind:'Longbow',slot:1,paidCost:2};
+const spoils={...soul,id:'foreign-drop',value:3,originalOwner:'foe',pos:[...courier.pos]};
+room.entities.push(courier,spoils);await refresh();
+picks.set('450,341',courier);picks.set('440,180',hero);picks.set('460,280',spoils);
+gesture(0,[450,341],[450,341]);gesture(0,[440,180],[440,180],true);
+canvas.onpointermove({pointerId:1,clientX:460,clientY:280});
+assert.match(node('hoverAction').textContent,/Longbow #9101.*3 souls.*enemy/);
+gesture(0,[460,280],[460,280]);await settle();
+assert.deepEqual(commands.at(-1).ids,[courier.id,hero.id]);
+assert.equal(courier.target,spoils.id);
+const purse=player.souls;
+for(let i=0;i<13;i++)sim.tick(room,.1);
+await refresh();
+assert.equal(node('transit').textContent,3);
+assert.equal(player.souls,purse);
+gesture(0,[450,341],[450,341]);
+assert.match(node('ordersInfo').textContent,/3 souls.*enemy/);
+await node('dropCargo').click();await refresh();
+const dropped=room.entities.find(e=>e.type==='soul'&&e.originalOwner==='foe'&&e.value===3&&e.hp>0);
+assert.ok(dropped);
+assert.equal(node('transit').textContent,0);
+picks.set('468,281',dropped);
+gesture(0,[468,281],[468,281]);await settle();
+for(let i=0;i<13;i++)sim.tick(room,.1);
+await refresh();
+await node('deliver').click();await settle();
+assert.equal(commands.at(-1).action,'deliver');
+courier.pos=[...home.pos];sim.tick(room,.1);await refresh();
+assert.equal(player.souls,purse+3);
+assert.match(node('deliveryNotice').textContent,/3 souls delivered/);
+assert.equal(node('transit').textContent,0);
+
+// Sacrifice confirms one named guard at its current post, preserving its paid cost.
+a.paidCost=3;picks.set('410,310',a);await refresh();
+gesture(0,[410,310],[410,310]);await node('sacrifice').click();
+assert.match(node('contextTitle').textContent,/Sacrifice Warden/);
+assert.match(node('contextInfo').textContent,/Citadel.*3 souls/);
+const preSacrifice=commands.length;
+node('cancelOrder').click();
+assert.equal(commands.length,preSacrifice);
+node('sacrifice').click();await node('confirmOrder').click();await refresh();
+assert.equal(commands.at(-1).action,'sacrifice');
+assert.deepEqual(commands.at(-1).ids,[a.id]);
+assert.equal(commands.at(-1).target,home.id);
+assert.equal(room.entities.some(e=>e.id===a.id),false);
+const ownDrop=room.entities.find(e=>e.type==='soul'&&e.originalOwner==='me'&&e.value===3);
+assert.ok(ownDrop);
+assert.equal(player.souls,purse+3);
+// Inspect the post to clear troop selection. The empty selection falls back
+// to the commander, who recovers friendly souls directly on pickup.
+hero.pos=[...ownDrop.pos];await refresh();
+gesture(0,[400,300],[400,300]);picks.set('475,245',ownDrop);
+canvas.onpointermove({pointerId:1,clientX:475,clientY:245});
+assert.match(node('hoverAction').textContent,/Commander.*3 souls.*friendly/);
+gesture(0,[475,245],[475,245]);await settle();
+assert.deepEqual(commands.at(-1).ids,[]);
+assert.equal(hero.target,ownDrop.id);
+for(let i=0;i<13;i++)sim.tick(room,.1);
+await refresh();
+assert.equal(player.recovered,3);
+assert.equal(node('transit').textContent,0);
+assert.equal(player.souls,purse+6);
+
+// The same saved session must see its completed report after spectating and reconnecting.
+player.alive=false;await refresh();
+assert.equal(node('result').open,true);
+assert.equal(node('report').hidden,true);
+node('watch').click();
+assert.equal(node('result').open,false);
+player.alive=true;home.hp=0;sim.tick(room,.1);await refresh();
+assert.equal(room.phase,'finished');
+assert.equal(node('result').open,true);
+assert.equal(node('report').hidden,false);
+const reportRows=()=>node('standings').children.map(row=>row.children.map(cell=>
+  cell.children.length?cell.children.map(el=>el.textContent).join(' '):cell.textContent));
+const rows=reportRows();
+assert.equal(rows.length,room.players.length);
+assert.equal(rows[0][0],'1');
+assert.match(rows[1][1],/Fixture \(you\).*Humans/);
+assert.equal(rows[0].length,13);
+assert.equal(rows[1][6],'3');
+assert.equal(rows[1][7],'3');
+assert.equal(node('rematch').textContent,'Play again · New private lobby');
+let prevented=false;
+node('result').events.cancel({preventDefault:()=>{prevented=true;}});
+assert.equal(prevented,true);
+const saved=storage.get('pray-session');
+node('result').close();
+runInNewContext(client.replace(/^import .*;$/gm,''),{...env},{filename:'dist/client.js'});
+await settle();
+assert.deepEqual(reportRows(),rows);
+assert.equal(node('result').open,true);
+await node('returnMenu').click();
+assert.equal(node('result').open,false);
+assert.equal(node('hud').hidden,true);
+assert.equal(storage.has('pray-session'),false);
+storage.set('pray-session',saved);
+runInNewContext(client.replace(/^import .*;$/gm,''),{...env},{filename:'dist/client.js'});
+await settle();
+await node('rematch').click();
+assert.equal(left,2);
+assert.deepEqual(entries,[{name:'Fixture',race:'Humans',mode:'private'}]);
+console.log('PASS client handlers: selection and groups, terrain orders, garrison inspection and local commands, recall, mana construction, paid-cost sacrifice confirmation, courier preview, drop and delivery, retries, report, reconnect and replay.');
