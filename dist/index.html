@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#101b1d"><title>Pray and Prey</title><link rel="stylesheet" href="/game.css"><link rel="stylesheet" href="/lobby.css"></head>
+<body><canvas id="world" data-view="lobby" aria-label="Planet battlefield"></canvas><div id="lobby"></div>
+<main id="hud" hidden>
+<header class="top"><div class="wordmark">Pray <i>and</i> Prey</div><div id="clock"></div><button id="options" aria-label="Open match options">Menu</button></header>
+<section class="vitals panel"><small id="identity"></small><h2>Citadel</h2><progress id="health" max="460" value="460"></progress><div class="readings"><span>Souls <b id="souls"></b></span><span>Army <b id="pop"></b></span></div><button id="home">Focus city <kbd>H</kbd></button></section>
+<div class="center-note"><button id="alert" hidden>City under attack · Locate</button><div id="hint"></div></div>
+<section class="orders panel"><div class="orderbar"><strong id="selection">Champion</strong><button id="hero">Champion <kbd>1</kbd></button><button id="army">Army <kbd>2</kbd></button><button id="ability"></button></div>
+<div class="summons" id="summons"></div><div class="row"><small id="queue"></small><button id="rally">Rally point</button></div></section>
+<div id="dragbox" hidden></div><div id="net" role="status"></div></main>
+<dialog id="menu"><h2>Match options</h2><p>Click a friendly unit to select it. Right-click terrain to move, an enemy to attack, or a soul to harvest. Drag empty terrain to orbit. Shift-drag to select a group. Scroll to zoom.</p><p><kbd>A</kbd> Attack-move &nbsp; <kbd>S</kbd> Hold &nbsp; <kbd>Q</kbd> Ability &nbsp; <kbd>Space</kbd> Latest alert</p><button id="quality">Graphics · Standard</button><button id="resume">Resume</button><button id="exit">Leave match</button></dialog>
+<dialog id="result"><h2 id="outcome"></h2><p id="resultDetail"></p><button id="rematch">Play again</button><button id="watch">Spectate</button></dialog>
+<script type="module" src="/client.js"></script></body></html>
