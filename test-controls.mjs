@@ -53,9 +53,10 @@ const node = id => {if(!nodes.has(id))nodes.set(id,new Element());return nodes.g
 const storage = new Map([['pray-session', JSON.stringify({token:'fixture',me:'me',code:'TEST',entry:{name:'Fixture',race:'Humans',mode:'private'}})]]);
 const stored={getItem:k=>storage.get(k),removeItem:k=>storage.delete(k),setItem:(k,v)=>storage.set(k,v)};
 const entries=[];
+const played=[];
 let left=0,dropAck=false;
 const env = {
-  ...sim,createSoundscape,getTerrain,crypto:webcrypto,Planet,mountLobby:()=>({show(){},hide(){},error(){},update(){}}),
+  ...sim,AbortSignal,createSoundscape:storage=>({...createSoundscape(storage),cue:kind=>played.push(kind)}),getTerrain,crypto:webcrypto,Planet,mountLobby:()=>({show(){},hide(){},error(){},update(){}}),
   document:{getElementById:node,createElement:()=>new Element(),createTextNode:text=>({textContent:text}),querySelector:()=>[...nodes.values()].find(n=>n.open)},
   window:{innerWidth:1000,innerHeight:720,addEventListener:(key,fn)=>keyHandlers[key]=fn},localStorage:stored,sessionStorage:stored,
   setTimeout:resolve=>{scheduled=resolve;},requestAnimationFrame(){},performance,
@@ -120,6 +121,15 @@ assert.equal(a.guardPost,home.id);
 gesture(0,[400,300],[400,300]);
 assert.ok(!node('cityPanel').hidden&&node('commanderPanel').hidden);
 assert.match(node('contextTitle').textContent,/Citadel.*3 guards/);
+assert.equal(played.at(-1),'Humans Capital');
+for(const race of Object.keys(sim.factions)){
+  player.race=race;await refresh();
+  node('home').click();
+  assert.equal(played.at(-1),race+' Capital');
+  gesture(0,[400,300],[400,300]);
+  assert.equal(played.at(-1),race+' Capital');
+}
+player.race='Humans';await refresh();
 assert.match(node('contextInfo').textContent,/Warden/);
 await node('confirmOrder').click();
 assert.equal(node('selection').textContent,'3 selected');
@@ -157,6 +167,14 @@ gesture(0,[510,250],[510,250]);await settle();
 assert.equal(commands.filter(o=>o.action==='build').length,1);
 assert.equal(commands.at(-1).action,'build');
 assert.equal(hero.buildTarget,site.id);
+assert.ok(!played.includes('Mana Conduit Build'));
+const completedSite={id:'audio-conduit',type:'conduit',kind:'Mana conduit',owner:'me',pos:[...site.pos],hp:180,maxHp:180};
+room.entities.push(completedSite);
+await refresh();await refresh();
+assert.equal(played.filter(n=>n==='Mana Conduit Build').length,1);
+room.entities.splice(room.entities.indexOf(completedSite),1);
+keyHandlers.click({target:{closest:selector=>selector==='button:enabled'?node('options'):null}});
+assert.equal(played.at(-1),'UI Button Press');
 player.alert={started:room.time,time:room.time,pos:home.pos};
 await refresh();
 assert.match(node('alert').textContent,/under attack.*HP.*Focus city/);
@@ -211,9 +229,11 @@ gesture(0,[460,280],[460,280]);await settle();
 assert.deepEqual(commands.at(-1).ids,[courier.id,hero.id]);
 assert.equal(courier.target,spoils.id);
 const purse=player.souls;
+const pickups=played.filter(n=>n==='Soul Pickup').length;
 for(let i=0;i<13;i++)sim.tick(room,.1);
 await refresh();
 assert.equal(node('transit').textContent,3);
+assert.equal(played.filter(n=>n==='Soul Pickup').length,pickups+1);
 assert.equal(player.souls,purse);
 gesture(0,[450,341],[450,341]);
 assert.match(node('ordersInfo').textContent,/3 souls.*enemy/);
@@ -229,6 +249,7 @@ await node('deliver').click();await settle();
 assert.equal(commands.at(-1).action,'deliver');
 courier.pos=[...home.pos];sim.tick(room,.1);await refresh();
 assert.equal(player.souls,purse+3);
+assert.equal(played.filter(n=>n==='Soul Pickup').length,pickups+2);
 assert.match(node('deliveryNotice').textContent,/3 souls delivered/);
 assert.equal(node('transit').textContent,0);
 
@@ -287,12 +308,14 @@ assert.match(node('respawnNotice').textContent,/has returned/);assert.equal(node
 await refresh();assert.equal(focusCalls.length,priorFocus+1);
 // The same saved session must see its completed report after spectating and reconnecting.
 player.alive=false;await refresh();
+assert.equal(played.filter(n=>n==='Defeat Melody').length,1);
 assert.equal(node('result').open,true);
 assert.equal(node('report').hidden,true);
 node('watch').click();
 assert.equal(node('result').open,false);
 player.alive=true;home.hp=0;sim.tick(room,.1);await refresh();
 assert.equal(room.phase,'finished');
+assert.equal(played.filter(n=>n==='Defeat Melody').length,1);
 assert.equal(node('result').open,true);
 assert.equal(node('report').hidden,false);
 const reportRows=()=>node('standings').children.map(row=>row.children.map(cell=>
@@ -318,8 +341,12 @@ assert.equal(node('result').open,false);
 assert.equal(node('hud').hidden,true);
 assert.equal(storage.has('pray-session'),false);
 storage.set('pray-session',saved);
+room.winner=player.id;
 runInNewContext(client.replace(/^import .*;$/gm,''),{...env},{filename:'dist/client.js'});
 await settle();
+assert.equal(played.filter(n=>n==='Victory Fanfare').length,1);
+await refresh();
+assert.equal(played.filter(n=>n==='Victory Fanfare').length,1);
 await node('rematch').click();
 assert.equal(left,2);
 assert.deepEqual(entries,[{name:'Fixture',race:'Humans',mode:'private'}]);

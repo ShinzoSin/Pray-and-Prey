@@ -24,7 +24,24 @@ async function request(path,body){
    try{return await practiceRequest(path,body,session);}
    catch(e){if(e.status)throw e;} // Embedded browsers can disable module workers.
  }
- let response;try{response=await fetch((globalThis.PRAY_NETWORK?.apiOrigin||'')+'/api/'+path,{method:body===undefined?'GET':'POST',headers:{'Content-Type':'application/json',...(session&&{Authorization:'Bearer '+session.token})},body:JSON.stringify(body)});}catch{throw new TypeError('Multiplayer is unreachable. Check your connection and try again.');}const data=await response.json().catch(()=>({error:'Multiplayer is temporarily unavailable. Try again.'}));if(!response.ok)throw Object.assign(Error(data.error),{status:response.status});return data;}
+ const options={method:body===undefined?'GET':'POST',headers:{...(body!==undefined&&{'Content-Type':'application/json'}),...(session&&{Authorization:'Bearer '+session.token})},body:JSON.stringify(body),signal:AbortSignal.timeout(12000)};
+ let response,data;
+ try{
+   response=await fetch((globalThis.PRAY_NETWORK?.apiOrigin||'')+'/api/'+path,options);
+   data=await response.json();
+ }catch(e){
+   if(options.signal.aborted)throw new TypeError('The multiplayer server timed out. Try again.');
+   if(response)throw Error('The multiplayer server returned an unreadable response. Try again.');
+   throw new TypeError('Multiplayer is unreachable. Check your connection and try again.');
+ }
+ if(!response.ok || data?.error){
+   let message=data?.error||'Multiplayer is temporarily unavailable. Try again.';
+   if(path==='enter' && response.status===404)message='Lobby not found. Check the code with the host and try again.';
+   if(path==='enter' && message==='This lobby is full.')message+=' Join another lobby or create your own.';
+   throw Object.assign(Error(message),{status:response.status});
+ }
+ return data;
+}
 async function action(fn){try{await fn()}catch(e){tell(e.message)}}
 async function command(c){
   if(!self()?.alive || state.phase !== 'playing')return false;
@@ -55,9 +72,22 @@ const lobby=mountLobby($('lobby'),{
  ready:()=>action(()=>request('ready',{})),leave:()=>action(leave)
 });
 async function enterMatch(opts){
-  const entered=await request('enter',opts);
-  session={...entered,entry:{name:opts.name,race:opts.race,mode:opts.mode}};
-  sessionStorage.setItem('pray-session',JSON.stringify(session));watched=false;poll(++pollGeneration);
+  // Keep an admitted seat if the first snapshot times out. Retry that seat on the next click.
+  const entry={name:opts.name,race:opts.race,mode:opts.mode,code:opts.mode==='join'?opts.code:''};
+  if(session && !Object.keys(entry).every(k=>(session.entry?.[k]??'')===entry[k]))await leave();
+  if(!session){
+    const entered=await request('enter',opts);
+    if(!entered?.token || !entered.me || !entered.code)throw Error('The multiplayer server did not return a seat. Try again.');
+    session={...entered,entry};
+    sessionStorage.setItem('pray-session',JSON.stringify(session));
+  }
+  const gen=++pollGeneration;
+  try{
+    const first=await request('state');
+    if(gen!==pollGeneration)return;
+    if(!Array.isArray(first?.players) || !first.players.some(p=>p.id===session.me))throw Error('Unable to load your lobby. Try again.');
+    watched=false;poll(gen,first);
+  }catch(e){if(gen===pollGeneration&&e.status===401)reset();throw e;}
 }
 function replayOptions(){
   const p=self(),entry=session.entry;
@@ -90,6 +120,10 @@ function renderReport(report){
 function showResult(ended){
   const dialog=$('result'),p=self();
   if(ended && dialog.dataset.ended || !ended && watched)return;
+  if(!dialog.dataset.scored){
+    dialog.dataset.scored='1';
+    audio.cue(ended&&state.winner===p.id?'Victory Fanfare':'Defeat Melody',false,.9);
+  }
   if($('menu').open)$('menu').close();
   $('hoverAction').hidden=true;
   $('outcome').textContent=ended?(state.winner===p.id?'Victory':'Match complete'):'Your citadel has fallen';
@@ -108,6 +142,7 @@ function apply(data){
  const overlap=state?.code===data.code;
  const continuing=overlap&&matched&&state.phase==='playing';
  const oldHero=continuing?hero():null;
+ const oldPlayer=continuing?self():null;
  const now=performance.now();
  if(continuing && data.phase==='playing' && data.time<state.time)return;
  if(continuing && data.time!==state.time){
@@ -122,6 +157,10 @@ function apply(data){
  if(!matched){matched=true;lobby.hide();delete canvas.dataset.view;$('hud').hidden=false;planet.focus(self().home);planet.magnification=1.3;selected=hero()?[hero().id]:[];buildSummons();}
  const arrived=hero();
  if(continuing&&data.phase==='playing'&&self()?.alive){
+  const mine=own(),p=self();
+  if(mine.some(e=>e.type==='conduit'&&!previous.has(e.id)))audio.cue('Mana Conduit Build',false,.8);
+  if((p.harvested||0)>(oldPlayer?.harvested||0)||(p.recovered||0)>(oldPlayer?.recovered||0)||
+     mine.some(e=>e.cargo&&!previous.get(e.id)?.cargo))audio.cue('Soul Pickup',false,.7);
   if(arrived&&arrived.id!==oldHero?.id){
    clearTarget();citySelected=false;selected=[arrived.id];planet.focusSmooth(arrived.pos);returnedUntil=data.time+4;
   }
@@ -134,7 +173,7 @@ function apply(data){
  const p=self(),ended=data.phase==='finished';
  if(!p.alive||ended)showResult(ended);
  hud();}
-async function poll(gen){while(session&&gen===pollGeneration){const started=performance.now();let failed=false;try{const data=await request('state');if(gen!==pollGeneration)return;$('net').textContent='';apply(data);}
+async function poll(gen,initial){while(session&&gen===pollGeneration){const started=performance.now();let failed=false;try{const data=initial??await request('state');initial=null;if(gen!==pollGeneration)return;$('net').textContent='';apply(data);}
  catch(e){failed=true;if(gen!==pollGeneration)return;if(e.status===401){reset();lobby.error('Your previous session has ended.');return}
  $('net').textContent='Reconnecting…';if(!matched)lobby.error('Reconnecting to lobby…');}
  const elapsed=performance.now()-started;
@@ -251,6 +290,7 @@ async function controlGroup(slot, save) {
 
 function buildSummons() {
   delete $('result').dataset.ended;
+  delete $('result').dataset.scored;
   const p = self();
   $('summons').replaceChildren(...costs.map((cost,i) => {
     const button = document.createElement('button');
@@ -331,6 +371,9 @@ function hint(p, commander) {
 
 window.addEventListener('pointerdown',audio.unlock);
 window.addEventListener('keydown',audio.unlock);
+window.addEventListener('click',event=>{
+  if(event.target.closest?.('button:enabled'))audio.cue('UI Button Press',false,.6);
+},true);
 function alarm(){audio.cue('City',false,.6);}
 
 function hud() {
@@ -428,6 +471,7 @@ $('army').onclick=()=>choose('army');
 $('hero').onclick=()=>choose('hero');
 function focusCity(){
   const city=own().find(e=>e.type==='city');if(!city)return;
+  audio.cue(self().race+' Capital',false,.7);
   selected=[];citySelected=true;clearTarget();planet.focus(city.pos);hud();
 }
 $('home').onclick=focusCity;
@@ -611,7 +655,7 @@ canvas.onpointerup=e=>{
   if(action==='blocked'){if(citySelected&&!mode){citySelected=false;clearTarget();}tell(label);return;}
   if(action==='select'){changeSelection([target.id],d.add);return;}
   if(action==='inspect'){
-    if(guardPost(target)){selected=[];citySelected=target.type==='city';structureContext('inspect',target);}
+    if(guardPost(target)){selected=[];citySelected=target.type==='city';if(citySelected)audio.cue(self().race+' Capital',false,.7);structureContext('inspect',target);}
     else {changeSelection([],false);audio.selection(target);tell(label);}
     return;
   }

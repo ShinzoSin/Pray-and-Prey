@@ -75,12 +75,12 @@ export function mountLobby(root, actions) {
         </section>
         <div class="lb-command">
           <fieldset class="lb-factions"><legend>Choose your race</legend><div class="lb-cards"></div></fieldset>
-          <form class="lb-enter">
+          <div class="lb-enter" role="group" aria-label="Lobby entry">
             <label class="lb-field">Player name<input name="name" placeholder="Commander" maxlength="22" autocomplete="nickname"></label>
             <label class="lb-field">Lobby<select name="mode"><option value="public">Public matchmaking</option><option value="private">Create private lobby</option><option value="join">Join by code</option></select></label>
             <label class="lb-field lb-code" hidden>Lobby code<input name="code" maxlength="16" autocapitalize="characters" autocomplete="off" placeholder="Lobby code" aria-describedby="lb-mode-help"></label>
-            <div class="lb-play"><button type="submit" class="lb-primary">Enter lobby</button><button class="lb-practice" type="button">Practice vs bots</button></div>
-          </form><p class="lb-mode-help" id="lb-mode-help" hidden></p>
+            <div class="lb-play"><button type="button" class="lb-primary">Enter lobby</button><button class="lb-practice" type="button">Practice vs bots</button></div>
+          </div><p class="lb-entry-error" role="alert" hidden></p><p class="lb-mode-help" id="lb-mode-help" hidden></p>
         </div>
       </main>
       <section class="lb-room" hidden>
@@ -104,12 +104,16 @@ export function mountLobby(root, actions) {
     </dialog>`;
 
   const $ = selector => root.querySelector(selector);
-  const form = $(".lb-enter");
+  const entry = $(".lb-enter");
+  const fields = Object.fromEntries([...entry.querySelectorAll("[name]")].map(field => [field.name, field]));
   const cards = $(".lb-cards");
   const dialog = $(".lb-guide");
   const error = message => {
-    $(".lb-error").textContent = message || "";
-    $(".lb-error").hidden = !message;
+    for(const node of [$(".lb-entry-error"), $(".lb-error")]){
+      const active = node.classList.contains("lb-entry-error") === $(".lb-room").hidden;
+      node.textContent = active ? message || "" : "";
+      node.hidden = !node.textContent;
+    }
   };
 
   function select(faction) {
@@ -141,38 +145,53 @@ export function mountLobby(root, actions) {
 
   function setMode(value) {
     mode = value;
-    form.elements.mode.value = mode;
+    fields.mode.value = mode;
     $(".lb-code").hidden = mode !== "join";
     $(".lb-mode-help").hidden=mode==="public";
     $(".lb-mode-help").textContent=mode==="private"?"Create a lobby to get a code you can share.":"Ask the host for the code shown in their private lobby.";
-    form.elements.code.required = mode === "join";
+    fields.code.required = mode === "join";
     $(".lb-play .lb-primary").textContent = {public:"Enter lobby",private:"Create lobby",join:"Join lobby"}[mode];
     error("");
   }
-  form.elements.name.value = getSaved("pp-name");
-  form.elements.code.value = inviteCode;
-  form.elements.mode.addEventListener("change", () => setMode(form.elements.mode.value));
+  fields.name.value = getSaved("pp-name");
+  fields.code.value = inviteCode;
+  fields.mode.addEventListener("change", () => setMode(fields.mode.value));
   setMode(mode);
 
   async function enter(chosenMode) {
     if (submitting) return;
+    if(chosenMode==="join" && !fields.code.value.trim()){
+      error("Enter the lobby code shared by the host.");fields.code.focus();return;
+    }
     submitting = true;
     error("");
-    const name = form.elements.name.value.trim() || "Commander";
+    const name = fields.name.value.trim() || "Commander";
     save("pp-name", name);
     const buttons = [$(".lb-play .lb-primary"), $(".lb-practice")];
-    buttons.forEach(button => { button.disabled = true; });
+    const active = buttons[Number(chosenMode === "practice")];
+    const label = active.textContent;
+    active.textContent = chosenMode === "practice" ? "Starting…" : "Connecting…";
+    entry.setAttribute("aria-busy","true");
+    const controls=[...buttons,...Object.values(fields),...cards.children];
+    controls.forEach(control => { control.disabled = true; });
     try {
-      await actions.enter({race:selected.name, name, mode:chosenMode, code:form.elements.code.value.trim().toUpperCase()});
+      await actions.enter({race:selected.name, name, mode:chosenMode, code:fields.code.value.trim().toUpperCase()});
     } catch (err) {
       error(err.message || "Could not enter the lobby.");
     } finally {
       submitting = false;
-      buttons.forEach(button => { button.disabled = false; });
+      active.textContent = label;
+      entry.removeAttribute("aria-busy");
+      controls.forEach(control => { control.disabled = false; });
     }
   }
 
-  form.addEventListener("submit", event => { event.preventDefault(); enter(mode); });
+  $(".lb-play .lb-primary").addEventListener("click", () => enter(mode));
+  entry.addEventListener("keydown", event => {
+    if(event.key==="Enter" && !event.isComposing && [fields.name,fields.code].includes(event.target)){
+      event.preventDefault();enter(mode);
+    }
+  });
   $(".lb-practice").addEventListener("click", () => enter("practice"));
   $(".lb-ready").addEventListener("click", () => actions.ready());
   async function copy(link){

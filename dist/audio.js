@@ -1,10 +1,10 @@
-import {cueNames,cueSlotSeconds} from './sound-index.js';
+import {cueNames,cueRanges,interactionNames} from './sound-index.js';
 
 export function createSoundscape(storage){
  const read=(key,initial)=>{const value=storage.getItem('pray-'+key);return value==null?initial:Math.max(0,Math.min(1,Number(value)||0));};
  const settings={music:read('music',.58),effects:read('effects',.76),musicMuted:storage.getItem('pray-musicMuted')==='true',muted:storage.getItem('pray-muted')==='true'};
  const tracks=new Map(),buffers=new Map();
- let ctx,music,effects,active=null,mood='tavern',workUntil=0,dangerUntil=0,lastStrike=0,voices=0;
+ let ctx,music,backing,effects,resultSource,resultVersion=0,active=null,mood='tavern',workUntil=0,dangerUntil=0,lastStrike=0,voices=0;
  function gain(node,value,seconds=.04){if(node)node.gain.setTargetAtTime(value,ctx.currentTime,seconds);}
  function levels(){gain(music,settings.muted||settings.musicMuted?0:settings.music*.72);gain(effects,settings.muted?0:settings.effects);}
  function set(key,value){settings[key]=value;storage.setItem('pray-'+key,String(value));levels();}
@@ -23,7 +23,7 @@ export function createSoundscape(storage){
    const level=ctx.createGain();
    level.gain.value=0;
    ctx.createMediaElementSource(player).connect(level);
-   level.connect(music);
+   level.connect(backing);
    entry={player,level,starting:false,timer:null};
    tracks.set(name,entry);
   }
@@ -46,6 +46,7 @@ export function createSoundscape(storage){
  function unlock(){
   try{
    if(!ctx){ctx=new AudioContext();music=ctx.createGain();effects=ctx.createGain();
+    backing=ctx.createGain();backing.connect(music);
     music.connect(ctx.destination);effects.connect(ctx.destination);levels();}
    if(ctx.state==='suspended')ctx.resume().catch(()=>{});
    if(!settings.muted){track(mood);load('creature-bank').catch(()=>{});}
@@ -57,16 +58,26 @@ export function createSoundscape(storage){
   if(!settings.muted)track(next);
  }
  async function cue(kind,attack=false,volume=1){
-  if(!ctx||ctx.state!=='running'||settings.muted||settings.effects<=0||voices>=12)return;
-  const index=cueNames.indexOf(kind);if(index<0)return;
+  const result=kind==='Victory Fanfare'||kind==='Defeat Melody';
+  const version=resultVersion;
+  const silent=()=>settings.muted||(result?(settings.musicMuted||settings.music<=0):settings.effects<=0);
+  if(!ctx||silent()||(!result&&voices>=12))return;
+  const unit=cueNames.indexOf(kind),interaction=interactionNames.indexOf(kind);
+  if(unit<0&&interaction<0)return;
+  const index=unit<0?cueNames.length*2+interaction:unit*2+Number(attack);
   const at=ctx.currentTime;voices++;
   try{
    const bank=await load('creature-bank');
-   if(ctx.currentTime-at>.25||settings.muted){voices--;return;}
+   if((attack&&ctx.currentTime-at>.25)||silent()||(result&&version!==resultVersion)){voices--;return;}
    const s=ctx.createBufferSource(),level=ctx.createGain();s.buffer=bank;
-   s.playbackRate.value=.97+Math.random()*.06;level.gain.value=volume;
-   s.connect(level);level.connect(effects);s.onended=()=>{voices--;level.disconnect();s.disconnect();};
-   s.start(0,(index*2+Number(attack))*cueSlotSeconds,.57);
+   s.playbackRate.value=result?1:.97+Math.random()*.06;level.gain.value=volume;
+   if(result){resultSource=s;gain(backing,.16,.06);}
+   s.connect(level);level.connect(result?music:effects);s.onended=()=>{
+    if(resultSource===s){resultSource=null;gain(backing,1,.3);}
+    voices--;level.disconnect();s.disconnect();
+   };
+   const [offset,duration]=cueRanges[index];
+   s.start(0,offset,duration);
   }catch{voices--;}
  }
  function selection(e){if(e)cue(e.kind==='Shapeshifters'&&e.guard?'Werewolf':e.kind,false,.55);}
@@ -86,6 +97,6 @@ export function createSoundscape(storage){
   if(player?.queue?.length||state.entities.some(e=>e.owner===me&&e.building))work(t);
   transition(state.phase==='finished'?'frontier':t<dangerUntil?'danger':t<workUntil?'tavern':'frontier');
  }
- function reset(){lastStrike=0;workUntil=dangerUntil=0;transition('tavern');}
+ function reset(){resultVersion++;resultSource?.stop();lastStrike=0;workUntil=dangerUntil=0;transition('tavern');}
  return {settings,set,unlock,selection,work,update,reset,cue,get mood(){return mood;}};
 }

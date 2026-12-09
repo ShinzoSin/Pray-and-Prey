@@ -254,3 +254,4 @@
 .lb-room-code{display:block;font:700 1.9rem monospace;letter-spacing:.12em;user-select:all;pointer-events:auto;color:var(--lb-gold)}
 .lb-copy-status{user-select:text;pointer-events:auto;overflow-wrap:anywhere}
 @media(max-width:580px){.lb-header{gap:6px}.lb-header-actions{gap:4px}.lb-header-actions button{font-size:.8rem}.lb-header-actions .lb-guide-button{padding-left:4px}}
+.lb-entry-error { margin: 8px 0 0; color: #ffd5a4; }

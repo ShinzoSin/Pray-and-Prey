@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {start,tick,view,dist,factions} from './dist/sim.mjs';
 import {getTerrain} from './dist/terrain.mjs';
 import {createSoundscape} from './dist/audio.js';
-import {cueNames} from './dist/sound-index.js';
+import {cueNames,cueRanges,interactionNames} from './dist/sound-index.js';
 import {readFileSync} from 'node:fs';
 const extent=[Infinity,0];let sample;
 for(let n=2;n<=5;n++)for(const seed of [1,12,27,54,77,111]){
@@ -39,6 +39,19 @@ for(const mood of ['frontier','tavern','danger']){
  assert.ok(mp3.length>40000 && (mp3.toString('ascii',0,3)==='ID3'||(mp3[0]===255&&(mp3[1]&224)===224)));
 }
 {const name='creature-bank';
- const wav=readFileSync(new URL('./dist/'+name+'.wav',import.meta.url));assert.equal(wav.toString('ascii',8,12),'WAVE');assert.ok(wav.length>40000);
+ const wav=readFileSync(new URL('./dist/'+name+'.wav',import.meta.url));assert.equal(wav.toString('ascii',8,12),'WAVE');
+ const rate=wav.readUInt32LE(24);
+ assert.deepEqual(interactionNames,['UI Button Press','Mana Conduit Build','Soul Pickup',...Object.keys(factions).map(r=>r+' Capital'),'Victory Fanfare','Defeat Melody']);
+ assert.equal(cueRanges.length,cueNames.length*2+interactionNames.length);
+ let next=0;
+ for(const [offset,duration] of cueRanges){
+  const start=Math.round(offset*rate),end=start+Math.round(duration*rate);
+  assert.equal(start,next);
+  let energy=0;
+  for(let frame=start;frame<end;frame++)energy+=wav.readInt16LE(44+frame*2)**2;
+  assert.ok(Math.sqrt(energy/(end-start))>100,'Expected an audible one-shot');
+  next=end;
+ }
+ assert.equal(44+next*2,wav.length);
 }
 console.log('Permanent wildlife depletion, persisted cleared marker, cue coverage, adaptive music priorities and duplicate strike handling passed');

@@ -52,7 +52,7 @@ Refresh the same tab to reconnect. The match menu includes sound, graphics, and 
 
 The first click or keypress enables audio. Music and Effects sliders and mute are available in the field guide and match options. Hearth and Map plays in the menu and during production. Mana at Dawn accompanies exploration, and local battles crossfade into Warning Call. The browser streams these MP3s on demand. Alt-click a visible creature to inspect it and hear its acknowledgement.
 
-Run `node generate-audio.mjs` to regenerate the indexed creature sound bank. Combat sounds and ink-style effects use the same numbered, visibility-filtered hit events.
+The sound bank contains 58 trimmed Suno one-shots. To rebuild it, run `python generate-audio.py "audio-sources/Pray and Prey - Complete Suno Effects.zip" "audio-sources/Pray and Prey - Conduit Soul and UI Effects.zip" "audio-sources/Pray and Prey - Capitals and Outcomes.zip"` from this directory. Use `--lame PATH` if Python cannot locate a LAME library with HIP decoding. Combat sounds and ink-style effects use the same numbered, visibility-filtered hit events.
 
 ## Build and verification
 
