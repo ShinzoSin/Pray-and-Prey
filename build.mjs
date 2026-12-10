@@ -2,7 +2,7 @@ import {readFile,writeFile,mkdir,cp,readdir} from 'node:fs/promises';
 const read=p=>readFile(new URL(p,import.meta.url),'utf8');
 const assets={};
 for(const file of await readdir(new URL('./dist/',import.meta.url)))if(/\.(html|css|js|mjs)$/.test(file))assets[file]=await read('./dist/'+file);
-for(const file of ['game-logo.png','favicon-16.png','favicon-32.png','music-frontier.mp3','music-danger.mp3','music-tavern.mp3','creature-bank.wav']){
+for(const file of ['game-logo.png','favicon-16.png','favicon-32.png','music-frontier.mp3','music-danger.mp3','music-tavern.mp3','creature-bank.wav','soul-doctor-pickup.wav','enemy-spotted.wav','citadel-under-attack.wav']){
  assets[file]=(await readFile(new URL('./dist/'+file,import.meta.url))).toString('base64');
 }
 const terrainSource=await read('./dist/terrain.mjs');

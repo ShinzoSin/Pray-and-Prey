@@ -1,5 +1,11 @@
 import {cueNames,cueRanges,interactionNames} from './sound-index.js';
 
+const eventFiles=new Map([
+ ['Doctor Pickup','soul-doctor-pickup'],
+ ['Enemy Spotted','enemy-spotted'],
+ ['Citadel Under Attack','citadel-under-attack']
+]);
+
 export function createSoundscape(storage){
  const read=(key,initial)=>{const value=storage.getItem('pray-'+key);return value==null?initial:Math.max(0,Math.min(1,Number(value)||0));};
  const settings={music:read('music',.58),effects:read('effects',.76),musicMuted:storage.getItem('pray-musicMuted')==='true',muted:storage.getItem('pray-muted')==='true'};
@@ -49,7 +55,7 @@ export function createSoundscape(storage){
     backing=ctx.createGain();backing.connect(music);
     music.connect(ctx.destination);effects.connect(ctx.destination);levels();}
    if(ctx.state==='suspended')ctx.resume().catch(()=>{});
-   if(!settings.muted){track(mood);load('creature-bank').catch(()=>{});}
+   if(!settings.muted){track(mood);for(const name of ['creature-bank',...eventFiles.values()])load(name).catch(()=>{});}
   }catch{/* Browsers without audio can still play the game. */}
  }
  function transition(next){
@@ -63,21 +69,22 @@ export function createSoundscape(storage){
   const silent=()=>settings.muted||(result?(settings.musicMuted||settings.music<=0):settings.effects<=0);
   if(!ctx||silent()||(!result&&voices>=12))return;
   const unit=cueNames.indexOf(kind),interaction=interactionNames.indexOf(kind);
-  if(unit<0&&interaction<0)return;
+  const file=eventFiles.get(kind);
+  if(!file&&unit<0&&interaction<0)return;
   const index=unit<0?cueNames.length*2+interaction:unit*2+Number(attack);
   const at=ctx.currentTime;voices++;
   try{
-   const bank=await load('creature-bank');
+   const bank=await load(file||'creature-bank');
    if((attack&&ctx.currentTime-at>.25)||silent()||(result&&version!==resultVersion)){voices--;return;}
    const s=ctx.createBufferSource(),level=ctx.createGain();s.buffer=bank;
-   s.playbackRate.value=result?1:.97+Math.random()*.06;level.gain.value=volume;
+   s.playbackRate.value=file||result?1:.97+Math.random()*.06;level.gain.value=volume;
    if(result){resultSource=s;gain(backing,.16,.06);}
    s.connect(level);level.connect(result?music:effects);s.onended=()=>{
     if(resultSource===s){resultSource=null;gain(backing,1,.3);}
     voices--;level.disconnect();s.disconnect();
    };
-   const [offset,duration]=cueRanges[index];
-   s.start(0,offset,duration);
+   if(file)s.start();
+   else {const [offset,duration]=cueRanges[index];s.start(0,offset,duration);}
   }catch{voices--;}
  }
  function selection(e){if(e)cue(e.kind==='Shapeshifters'&&e.guard?'Werewolf':e.kind,false,.55);}

@@ -6,7 +6,7 @@ const json=(data,status=200)=>Response.json(data,{status,headers:{'cache-control
 const fail=(msg,status=400)=>{throw Object.assign(new Error(msg),{status})};
 function advance(room,now){
  if(room.phase==='playing'){
- const steps=Math.min(1200,Math.floor((now-room.last)/100));
+ const steps=Math.max(0,Math.min(1200,Math.floor((now-room.last)/100)));
  for(let i=0;i<steps&&room.phase==='playing';i++)tick(room,.1);
  room.last+=steps*100;
  }else room.last=now;
@@ -29,12 +29,14 @@ export async function api(request,store){
  if(enter&&body.mode==='join'&&!rec)fail('No lobby with that code.',404);
  if(!rec){code=crypto.randomUUID().slice(0,7).toUpperCase();rec={rev:-1,room:{code,phase:'lobby',public:body.mode==='public',players:[],seats:{},last:now,seed:crypto.getRandomValues(new Uint32Array(1))[0]}};}
  const r=rec.room;let result; const before=r.last;
+ // Older Practice rooms predate the explicit mode flag. Human seat IDs are UUID prefixes.
+ if(r.practice===undefined&&r.players.some(p=>p.bot&&p.id==='rival'))r.practice=true;
  advance(r,now);
  if(enter){
  if(r.phase!=='lobby'||r.players.length>=5){if(body.mode==='public'){code=null;continue}fail(r.phase==='lobby'?'This lobby is full.':'This match has already started.');}
  const me=crypto.randomUUID().slice(0,8),key=r.code+'.'+crypto.randomUUID();
  r.seats[key]=me;r.players.push({id:me,name:String(body.name||'Wanderer').trim().slice(0,24)||'Wanderer',race:body.race,color:palette.find(c=>!r.players.some(p=>p.color===c)),ready:false});
- if(body.mode==='practice'){r.players[0].ready=true;r.players.push({id:'rival',name:'The Wanderer',race:body.race==='Dragons'?'Gnomes':'Dragons',color:palette[1],bot:true,ready:true});start(r);}
+ if(body.mode==='practice'){r.practice=true;r.players[0].ready=true;r.players.push({id:'rival',name:'The Wanderer',race:body.race==='Dragons'?'Gnomes':'Dragons',color:palette[1],bot:true,ready:true});start(r);}
  result={me,code:r.code,token:key};
  }else{
  const me=r.seats[token],p=r.players.find(p=>p.id===me);if(!p)fail('Session expired.',401);
@@ -44,10 +46,19 @@ export async function api(request,store){
  case 'leave':delete r.seats[token];if(r.phase==='lobby')r.players=r.players.filter(p=>p.id!==me);else if(r.phase==='playing'&&p.alive){r.entities.find(e=>e.owner===me&&e.type==='city').hp=0;tick(r,.001)}break;
  case 'state':break;
  default:fail('Unknown request.',404);}
- result=path==='state'?view(r,me):{ok:true};
+ result=path==='state'?{...view(r,me),revision:rec.rev}:{ok:true};
  if(path==='state'&&(r.phase==='lobby'||before===r.last))return json(result);
  }
- if(await store.save(r,rec.rev))return json(result);
+ if(await store.save(r,rec.rev)){
+  if(path==='state')result.revision=rec.rev+1;
+  if(path==='order'&&body.returnState===true){
+   // Commit immediately. Read the next tick from the latest room, including intervening orders.
+   const wait=Math.min(100,r.last+100-Date.now());
+   if(wait>0)await new Promise(resolve=>setTimeout(resolve,wait));
+   return api(new Request(new URL('/api/state',request.url),{headers:request.headers}),store);
+  }
+  return json(result);
+ }
  if(enter&&rec.rev===-1)code=null;
  }
  return json({error:'World is busy. Try again.'},503);

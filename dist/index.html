@@ -7,23 +7,27 @@
 <body>
 <canvas id="world" data-view="lobby" aria-label="Planet battlefield"></canvas><div id="lobby"></div>
 <main id="hud" hidden>
-  <header class="top"><img class="match-logo" src="./game-logo.png" alt="Pray and Prey" width="640" height="213"><div id="clock"></div><dl class="resource-scroll" aria-label="Available resources">
+  <header class="top"><img class="match-logo" src="./game-logo.png" alt="Pray and Prey" width="640" height="213"><dl class="resource-scroll" aria-label="Available resources">
     <div><dt><svg aria-hidden="true" viewBox="0 0 20 24"><path d="M12 1c2 7-5 7-3 13 2-1 4-4 4-7 4 4 6 9 3 13-3 4-10 4-13-1C0 13 6 10 7 5c1 2 1 4 1 5 3-2 4-6 4-9Z"/></svg>Souls</dt><dd id="scrollSouls">0</dd></div>
-    <div><dt><svg aria-hidden="true" viewBox="0 0 20 24"><path d="M10 1C8 6 3 11 3 15a7 7 0 0 0 14 0c0-4-5-9-7-14Z"/><path d="M6 15c0 3 2 5 4 5" fill="none" stroke="#ebd7ab" stroke-width="1.5"/></svg>Mana income</dt><dd id="scrollMana">+0/s</dd></div>
-  </dl><button id="options" aria-label="Open match options">Menu</button></header>
+    <div><dt><svg aria-hidden="true" viewBox="0 0 20 24"><path d="M10 1C8 6 3 11 3 15a7 7 0 0 0 14 0c0-4-5-9-7-14Z"/><path d="M6 15c0 3 2 5 4 5" fill="none" stroke="#ebd7ab" stroke-width="1.5"/></svg>Available mana</dt><dd id="scrollMana">0</dd></div>
+  </dl><div id="clock"></div><button id="options" aria-label="Open match options">Menu</button></header>
   <section id="cityPanel" class="vitals panel" hidden><small id="identity"></small><h2>Citadel</h2><progress id="health" max="460" value="460"></progress>
     <dl class="stock"><div><dt>Spendable souls</dt><dd id="souls"></dd></div><div><dt>Souls in transit</dt><dd id="transit"></dd></div><div><dt>Army</dt><dd id="pop"></dd></div></dl>
     <dl class="mana"><div><dt>Mana income</dt><dd id="income"></dd></div><div><dt>Active upkeep</dt><dd id="active"></dd></div><div><dt>Queued upkeep</dt><dd id="reserved"></dd></div><div><dt>Army mana free</dt><dd id="free"></dd></div><div><dt>Build mana free</dt><dd id="buildSupply"></dd></div><div><dt>Build mana reserved</dt><dd id="buildReserved"></dd></div></dl>
     <button id="home">Focus city <kbd>H</kbd></button>
   </section>
-  <div class="center-note"><button id="alert" hidden></button><div class="hud-cue" id="respawnNotice" role="status"></div><div class="hud-cue" id="strain" role="status"></div><div class="hud-cue" id="summonNotice" role="status"></div><div id="deliveryNotice" role="status"></div><div id="hint" role="status"></div></div>
-  <aside id="context" class="panel" hidden aria-label="Order details"><strong id="contextTitle"></strong><p id="contextInfo"></p><button id="confirmOrder"></button> <button id="cancelOrder">Cancel</button></aside>
-  <section id="commanderPanel" class="orders panel" hidden>
-    <div class="orderbar"><strong id="selection">Commander</strong><button id="hero">Commander <kbd>C</kbd></button><button id="army">Select field army</button></div>
-    <div class="tactics"><button id="ability"></button><button id="recall">Recall <kbd>Q</kbd></button><button id="follow">Follow <kbd>F</kbd></button><button id="guard">Guard <kbd>G</kbd></button></div>
-    <div class="summons" id="summons"></div><div class="row"><small id="queue"></small><small id="ordersInfo"></small></div>
+  <div class="center-note"><div id="spotted" class="hud-cue" role="status" hidden>Enemy spotted</div><button id="alert" hidden></button><div class="hud-cue" id="respawnNotice" role="status"></div><div class="hud-cue" id="strain" role="status"></div><div class="hud-cue" id="queue" hidden></div><div class="hud-cue" id="summonNotice" role="status"></div><div id="deliveryNotice" role="status"></div><div id="hint" role="status"></div></div>
+  <aside id="context" class="panel" hidden aria-label="Order details"><strong id="contextTitle"></strong><p id="contextInfo"></p><button id="confirmOrder"></button> <button id="cancelOrder">Close</button></aside>
+  <section id="commanderPanel" class="orders panel" aria-label="Commander orders" hidden>
+    <div class="tactics">
+      <button id="ability"><span id="abilityName"></span> <kbd>[E]</kbd></button>
+      <button id="recall">Recall <kbd>[Q]</kbd></button>
+      <button id="follow">Follow <kbd>[F]</kbd></button>
+      <button id="guard">Guard <kbd>[G]</kbd></button>
+    </div>
+    <div class="summons" id="summons" role="group" aria-label="Recruit units"></div>
   </section>
-      <div class="unit-actions" id="unitActions" hidden><button id="deliver">Deliver to city</button><button id="dropCargo">Drop bundle</button><button id="sacrifice">Sacrifice guard…</button></div>
+  <div id="recruitTip" role="tooltip" hidden></div>
   <div id="dragbox" hidden></div><div id="hoverAction" hidden></div><div id="net" role="status"></div>
 </main>
 <dialog id="menu" aria-labelledby="menu-title">
@@ -41,15 +45,16 @@
         <h4>Selection and camera</h4><dl class="bindings">
         <dt>Left-click / drag</dt><dd>Select one unit / draw a selection box</dd><dt><kbd>Shift</kbd></dt><dd>Add to selection</dd>
         <dt><kbd>Ctrl</kbd> + <kbd>1–9</kbd></dt><dd>Save group. Tap its number to select it, double-tap to focus.</dd>
-        <dt><kbd>C</kbd> / <kbd>H</kbd></dt><dd>Focus commander / city</dd><dt>Right-drag / wheel</dt><dd>Rotate / zoom</dd></dl>
+        <dt><kbd>C</kbd> / <kbd>H</kbd></dt><dd>Focus commander / city</dd><dt>Middle-drag / wheel</dt><dd>Rotate / zoom</dd></dl>
         <h4>Movement and combat</h4><dl class="bindings">
-        <dt>Left-click</dt><dd>Move to land or attack an enemy</dd><dt><kbd>A</kbd> / <kbd>S</kbd></dt><dd>Attack-move / hold</dd>
+        <dt>Right-click</dt><dd>Move to land or attack an enemy</dd><dt><kbd>A</kbd> / <kbd>S</kbd></dt><dd>Attack-move / hold</dd>
         <dt><kbd>F</kbd> / <kbd>G</kbd></dt><dd>Follow commander / guard structure</dd><dt><kbd>E</kbd> / <kbd>Q</kbd></dt><dd>Racial skill / recall</dd>
         <dt><kbd>Space</kbd></dt><dd>Focus latest city alert</dd></dl>
       </details>
-      <details><summary>Souls and couriers</summary><p>Click a soul to send the nearest eligible selected courier. With no selection, your commander collects it. Friendly and neutral souls are spendable on pickup. Deliver enemy souls to your city. Select the carrier to resume delivery or drop its bundle.</p></details>
-      <details><summary>Mana and summoning</summary><p>Click an empty fountain to send your commander to build a conduit using the city’s construction mana. Completed conduits supply army upkeep. Summoned units arrive beside your commander.</p></details>
-      <details><summary>Permanent guard duty</summary><p>Guards intercept enemies and obey local move, hold and attack orders inside their post’s radius. Select the structure to inspect its garrison. Sacrificing a guard drops its paid soul cost for any player to collect.</p></details>
+      <details><summary>Health recovery</summary><p>Five seconds after a unit last deals or takes damage, it starts recovering 1% of its maximum health per second. Units can recover while moving.</p></details>
+      <details><summary>Souls and the Soul Doctor</summary><p>Right-click a friendly or neutral soul to collect it instantly on arrival. Idle troops recover nearby friendly souls automatically. Right-click an enemy soul to summon a free Soul Doctor at the soul. Its cargo becomes spendable when it returns.</p></details>
+      <details><summary>Mana and summoning</summary><p>Right-click an empty fountain to send your commander to build a conduit using the city’s construction mana. Completed conduits supply army upkeep. The top-left readout shows available army mana after upkeep. Army size has no fixed limit. Summoned units arrive beside your commander.</p></details>
+      <details><summary>Permanent guard duty</summary><p>Guards intercept enemies and obey local move, hold and attack orders inside their post’s radius. Select the structure to inspect its garrison. Press X, then right-click an allied field unit to drop its paid soul cost. Assigned guards are ineligible.</p></details>
     </section>
   </div><footer><button id="exit">Leave match</button></footer>
 </dialog>

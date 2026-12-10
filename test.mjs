@@ -29,7 +29,7 @@ function advance(room, seconds) {
   for (let i = 0; i < Math.ceil(seconds / dt); i++) tick(room, dt);
 }
 
-// Seed already-established territory for the full-roster and full-cap stress fixtures.
+// Seed already-established territory for the full-roster and resource-limited stress fixtures.
 function ownedSites(room,p,count){
  for(let i=0;i<count;i++){
   const site={id:'fixture-'+p.id+'-'+i,type:'conduit',kind:'Mana conduit',owner:p.id,
@@ -125,7 +125,7 @@ function simulationChecks() {
     ownedSites(siege,p,5);
     const slot = p === siege.players[0] ? 2 : 0;
     while (order(siege, p.id, { action: 'summon', slot })) {}
-    assert.equal(p.pop, 12);
+    assert.equal(p.pop, Math.floor(p.mana.income / (slot + 1)) * (slot === 2 ? 2 : 1));
   }
   advance(siege, 50);
   const attacker = siege.players[0], defender = siege.players[1];
@@ -141,7 +141,7 @@ function simulationChecks() {
   assert.ok(order(siege, attacker.id, { action: 'attack', ids: rams.map(e => e.id), target: city.id }));
   for (let i = 0; defender.alive && i < 200; i++) tick(siege, dt);
   assert.ok(defender.alert && !defender.alive, 'five-player city attack alert and elimination');
-  console.log('PASS five-player full-cap battle setup and siege; 100 authoritative ticks took ' + wall.toFixed(1) + ' ms');
+  console.log('PASS five-player resource-limited battle setup and siege; 100 authoritative ticks took ' + wall.toFixed(1) + ' ms');
 }
 
 async function reconnectDuringSiege() {
@@ -236,6 +236,12 @@ async function httpChecks() {
       assert.equal(match.players.length, size);
       assert.equal(match.players.filter(p => p.race === 'Humans').length, 2);
       const c = clients[0];
+      const leader=match.entities.find(e=>e.owner===c.me&&e.type==='champion');
+      const accepted=await api('order',c.token,{action:'hold',ids:[leader.id],sequence:1,orderId:'first-hold',returnState:true});
+      assert.equal(accepted.entities.find(e=>e.id===leader.id).mode,'hold');
+      assert.ok(accepted.revision>match.revision);
+      assert.ok(!accepted.entities.some(e=>e.type==='champion'&&e.owner!==c.me));
+      assert.ok(accepted.players.filter(p=>p.id!==c.me).every(p=>p.souls===undefined));
       await Promise.all(Array.from({ length: 2 }, () => api('order', c.token, { action: 'summon', slot: 0 })));
       const fresh = await api('state', c.token);
       assert.equal(fresh.code, match.code);
@@ -435,6 +441,46 @@ function reportAndConstructionChecks(){
  assert.deepEqual(view(JSON.parse(JSON.stringify(r)),p.id).report,report);
  console.log('PASS zero-soul, full-upkeep construction, interruption and recovery; report totals, placements, retry-safe APM and spectator reconnect');
 }
+
+function rapidOrderChecks(){
+ const r=makeMatch(['Humans','Dragons']);
+ const [p]=r.players, hero=r.entities.find(e=>e.type==='champion'&&e.owner===p.id);
+ const unit={...hero,id:'squadmate',type:'unit',kind:'Warden',slot:0};r.entities.push(unit);
+ const initial=p.actions;
+ const latest={action:'hold',ids:[hero.id],orderId:'latest',sequence:102};
+ assert.ok(order(r,p.id,latest));
+ const earlier={action:'move',ids:[hero.id,unit.id],point:p.home,orderId:'earlier',sequence:101};
+ assert.ok(order(r,p.id,earlier));
+ assert.equal(hero.mode,'hold');assert.equal(unit.mode,'move');
+ assert.ok(order(r,p.id,earlier));
+ assert.ok(order(r,p.id,{...earlier,ids:[hero.id],orderId:'stale'}));
+ assert.equal(p.actions,initial+2);
+ assert.equal(hero.mode,'hold');
+ console.log('PASS reversed squad orders, overlapping selections and duplicate delivery');
+}
+function healthRecoveryChecks(){
+ const room=makeMatch(['Gnomes','Dragons']),[owner]=room.players;
+ const hero=room.entities.find(e=>e.owner===owner.id&&e.type==='champion');
+ const city=room.entities.find(e=>e.owner===owner.id&&e.type==='city');
+ const mob=room.entities.find(e=>e.type==='mob');
+ const troop={...hero,id:'resting-guard',type:'unit',kind:'Ram',slot:2,guardPost:city.id};
+ const doctor={...hero,id:'resting-doctor',type:'doctor',kind:'Soul Doctor',pos:[...mob.pos],cargo:{value:1,originalOwner:'rival'}};
+ room.entities=[city,hero,troop,doctor,mob,...room.entities.filter(e=>e.type==='city'&&e!==city)];
+ for(const e of room.entities){e.hp=e.maxHp/2;e.stun=30;}
+ doctor.hit=0;hero.fired=0;troop.hit=0;mob.fired=0;
+ const originalCityHp=city.hp;
+ advance(room,5);
+ for(const e of [hero,troop,doctor,mob])assert.ok(Math.abs(e.hp-e.maxHp/2)<1e-8);
+ advance(room,1);
+ for(const e of [hero,troop,doctor,mob])assert.ok(Math.abs(e.hp-e.maxHp*.51)<1e-8);
+ assert.equal(city.hp,originalCityHp);
+ hero.hp=hero.maxHp-.001;troop.hit=room.time;const guardHp=troop.hp;
+ advance(room,1);assert.equal(hero.hp,hero.maxHp);assert.equal(troop.hp,guardHp);
+ console.log('PASS passive health recovery delay, attackers, defenders, all mobile types, health cap and structure exclusion');
+}
+healthRecoveryChecks();
+
+rapidOrderChecks();
 
 simulationChecks();
 strategicChecks();

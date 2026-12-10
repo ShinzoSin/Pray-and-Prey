@@ -16,11 +16,11 @@ function advance(){
 setInterval(advance,50);
 self.onmessage=({data:{id,path,body,restore}})=>{
   try{
-    if(!room && restore){room=restore;lastSave=lastTick=performance.now();}
+    if(!room && restore){room=restore;room.practice=true;lastSave=lastTick=performance.now();}
     let result, save=false;
     if(path==='enter'){
       const code=crypto.randomUUID();
-      room={code,seed:crypto.getRandomValues(new Uint32Array(1))[0],players:[
+      room={code,practice:true,seed:crypto.getRandomValues(new Uint32Array(1))[0],players:[
         {id:me,name:body.name||'Wanderer',race:body.race,color:'#efc576',ready:true},
         {id:'rival',name:'The Wanderer',race:body.race==='Dragons'?'Gnomes':'Dragons',color:'#82d8e8',bot:true,ready:true}
       ]};

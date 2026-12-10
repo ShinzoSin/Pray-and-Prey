@@ -25,24 +25,25 @@ For internet play on the standalone server, serve the client and API from one re
 
 Choose a race to see its city and biome on the menu planet. Press **E** in battle to activate its commander skill. Practice starts a match with a computer opponent. In multiplayer, the last city standing wins.
 
-Each planet starts with 20 total mana sources and 40 neutral animals. Wildlife stays gone after a kill. Neutral creatures drop one soul. A summoned unit drops a bundle worth its paid summon price. Select your commander or troops and click a bundle to assign a courier. Neutral and friendly bundles credit your treasury on pickup. Enemy bundles count as cargo until delivered to your surviving city. Damage from a rival player dislodges cargo. You can also drop it voluntarily or resume an interrupted delivery. Cargo keeps its original owner across drops and transfers. Your city supplies 4 mana/s. Each conduit adds 3 mana/s. Select a visible empty fountain, choose **Build conduit**, and your commander approaches and channels for four seconds. Each city has a dedicated construction allowance of 1 mana/s. A conduit reserves it for the four-second channel. Completion, interruption or defeat releases the reservation. You can build with zero souls and fully allocated army mana. Destroying a conduit releases the fountain for another player. Its biome fades over four seconds.
+Each planet starts with 20 total mana sources and 40 neutral animals. Wildlife stays gone after a kill. Neutral creatures drop one soul. A summoned unit drops a bundle worth its paid summon price. Right-click a friendly or neutral soul to collect it instantly on arrival. Idle troops recover nearby friendly souls automatically. Right-click an enemy soul to summon a free Soul Doctor at the soul. Its cargo becomes spendable when it returns. If the doctor dies, its cargo drops at its feet. Cargo keeps its original owner across drops and transfers. Your city supplies 4 mana/s. Each conduit adds 3 mana/s. Right-click a visible empty fountain and your commander approaches and channels for four seconds. Each city has a dedicated construction allowance of 1 mana/s. A conduit reserves it for the four-second channel. Completion, interruption or defeat releases the reservation. You can build with zero souls and fully allocated army mana. Destroying a conduit releases the fountain for another player. Its biome fades over four seconds.
 
-Each summon spends souls and reserves 1, 2, or 3 mana/s according to its tier. Reinforcements arrive beside the living commander and follow them. A completed summon waits through commander respawn. A supply deficit blocks purchases. After ten seconds it also slows army movement and attacks until supply recovers. The commander remains at full strength.
+The top-left readout shows available army mana after active and queued upkeep. Army size has no fixed cap. Each summon spends souls and reserves 1, 2, or 3 mana/s according to its tier. Reinforcements arrive beside the living commander and follow them. A completed summon waits through commander respawn. A supply deficit blocks purchases. After ten seconds it also slows army movement and attacks until supply recovers. The commander remains at full strength.
 
 | Input | Action |
 | --- | --- |
-| Left-click / left-drag | Select a friendly unit or execute a contextual order / box-select visible friendly units |
-| Shift + click or drag | Add units to the selection |
-| Right-drag / scroll | Orbit / zoom. A short right-click issues no order. |
+| Left-click / left-drag | Select a friendly unit / box-select visible friendly units |
+| Right-click | Execute the order on the target or ground |
+| Shift + left-click or left-drag | Add units to the selection |
+| Middle-drag / scroll | Orbit / zoom |
 | Ctrl + 1–9 / 1–9 / double-tap a number | Save a group / select it / focus a surviving member |
 | C / H / Space | Select and focus commander / focus city / focus latest city alert |
 | E / Q | Racial skill / recall commander and nearby mobile troops |
-| F / G | Follow commander / select a city or conduit and confirm permanent guard duty |
-| A, then click / S | Attack-move / hold position |
+| F / G | Follow commander / right-click your city or conduit to assign guards |
+| A, then right-click / S | Attack-move / hold position |
 
-Recall channels for two seconds. Damage or a commander movement order interrupts it. The camera follows the commander on arrival. A successful recall has a 60-second cooldown. A commander carrying souls must drop the bundle or deliver it before recalling. Loaded troops stay behind. Guards patrol within their post’s radius and automatically intercept attackers. Select a post to inspect its guards, or select a guard to see its post. Local move, hold and attack orders preserve the assignment. To replace a guard while the post stands, select it and confirm Sacrifice. Its soul bundle drops on the ground. Stationed city guards take 45% less damage and deal 50% more. Conduit guards take 28% less and deal 25% more. Losing a conduit releases surviving guards into field control.
+Recall channels for two seconds. Damage or a commander movement order interrupts it. The camera follows the commander on arrival. A successful recall has a 60-second cooldown. Guards patrol within their post’s radius and automatically intercept attackers. Select a post to inspect its guards, or select a guard to see its post. Local move, hold and attack orders preserve the assignment. Press X, then right-click an allied field unit to drop its paid soul cost. Assigned guards are ineligible. Stationed city guards take 45% less damage and deal 50% more. Conduit guards take 28% less and deal 25% more. Losing a conduit releases surviving guards into field control.
 
-Left-click land to move, a creature or enemy to attack, a soul to harvest, or an empty fountain to send the commander to build a conduit. Explicit skill and guard targeting takes priority. Water is impassable to every race, including Dragons. A shared 1,280-triangle globe mesh keeps every land tile connected. Units take land routes around bays. Cities, workshops, conduits, camps and reinforcements require dry sites. Recall can cross water to bring the field army home.
+Right-click land to move, a creature or enemy to attack, a soul to harvest, or an empty fountain to send the commander to build a conduit. Explicit skill and guard targeting takes priority. Water is impassable to every race, including Dragons. A shared 1,280-triangle globe mesh keeps every land tile connected. Units take land routes around bays. Cities, workshops, conduits, camps and reinforcements require dry sites. Recall can cross water to bring the field army home.
 
 At victory every connected player can inspect the standings until choosing to return or play again. Each row records living units and sources at elimination or victory, peaks, starting souls, neutral harvests, friendly recoveries, enemy deliveries, spending, balance, and accepted gameplay actions per active minute. The destroyed capital is excluded from the eliminated player's final source count. Surviving guards and conduits are counted before cleanup. A squad order counts once. Camera actions, control-group changes, rejected commands, duplicated requests and autonomous behavior add no actions.
 
@@ -76,7 +77,7 @@ The Node server directly serves the browser assets. The build also packages the 
 | --- | --- |
 | Multiplayer | Simulated HTTP clients completed 2-, 3-, 4- and 5-player matches. Duplicate races, concurrent summons, reconnect during city combat and victory reporting passed. |
 | Territory and armies | Simulation tests passed for equal-distance expansion access, rival construction, construction reservation release, recapture, upkeep reservations, strain and recovery, commander-side spawning, guard combat buffs and release, interrupted recall, group ownership, and restoring a match mid-channel. |
-| Controls | The client event-handler fixture passed near-side box selection, Shift-add, group recall and focus, right-drag orbit, guard confirmation, follow, mana construction, skill/recall keys, typing exclusion and camera alert focus. |
+| Controls | The client event-handler fixture passed near-side box selection, Shift-add, group recall and focus, middle-drag orbit, immediate guard assignment, follow, mana construction, skill/recall keys, typing exclusion and camera alert focus. |
 | Commander art | Mesh structure, finite geometry, distinct ability poses and return to idle passed for all five races. An observer in vision received the cast timestamp. A distant rival did not receive the commander entity. |
 | Five-player simulation | On Windows with Node 24.22.3, 100 server ticks in the full-cap fixture took 249 ms in a sample run. |
 
@@ -84,7 +85,7 @@ The Node server directly serves the browser assets. The build also packages the 
 
 Twenty-four seeded planets across all four lobby sizes passed land connectivity, starting-area fairness and coastal clearance checks. Of 336 sampled ground routes, 221 went around water. Integration checks covered a coastal recall with four troops, workshop footprint rejection, Wingbeat rejection, retained orders on invalid destinations, zero-soul construction at full army upkeep, interruptions, and rebuilding after a lost conduit.
 
-The scripted report test checked exact action counts, APM, soul totals, final and peak holdings, and surviving garrisons for an eliminated player. Client checks covered left-click targeting, selection, right-click isolation, order retry deduplication, spectating, and replay.
+The scripted report test checked exact action counts, APM, soul totals, final and peak holdings, and surviving garrisons for an eliminated player. Client checks covered right-click targeting and left-click selection, order retry deduplication, spectating, and replay.
 
 The browser smoke test covered the planet menu, entering practice and summoning a Warden. Automated tests cover courier recovery and delivery, guard patrols and the report.
 

@@ -11,8 +11,10 @@ export const factions = {
  Gnomes: ['Field Workshop','Rivet Scout','Bolt Walker','Mortar Cart'],
  Shapeshifters: ['Change Form','Prowler','Barkhide','Mimic']
 };
-export const costs=[1,2,3], times=[3,5,7], pop=[1,1,2], cap=12;
+export const costs=[1,2,3], times=[3,5,7], pop=[1,1,2];
 export const balance = Object.freeze({
+  recoveryDelay:5, recoveryFractionPerSecond:.01,
+  doctorHp:24, doctorSpeed:.27, deliveryRadius:.14,
   cityIncome:4, conduitIncome:3, upkeep:[1,2,3], constructionMana:1, constructionAllowance:1,
   buildRange:.13, buildSeconds:4, conduitHp:180,
   graceSeconds:10, strainSpeed:.72, strainAttackRate:.75,
@@ -266,7 +268,7 @@ function visible(r,p,e,allies){if(!p.alive||e.owner===p.id)return true;
  return allies.some(a=>near(a.pos,e.pos,hidden?.22:a.kind==='Rivet Scout'?.95:a.type==='city'?.80:.64));}
 export function view(r,id){const p=r.players.find(p=>p.id===id);const allies=(r.entities||[]).filter(e=>e.owner===id);
  const entities=(r.entities||[]).filter(e=>visible(r,p,e,allies)).map(e=>{
-  const {camp,stun,cool,lastAttacker,hitPosition,...rest}=e;
+  const {camp,stun,cool,lastAttacker,hitPosition,orderSequence,...rest}=e;
   if(e.guardPost)rest.isGuard=true;
   if(e.owner!==id&&p.alive){
    delete rest.goal;delete rest.target;delete rest.buildTarget;delete rest.guardPost;
@@ -281,7 +283,7 @@ export function view(r,id){const p=r.players.find(p=>p.id===id);const allies=(r.
    if((camp.cleared||camp.at>0)&&visible(r,p,{pos:camp.pos},allies))marker.cleared=true;
    return {...marker};
  });
- return {code:r.code,public:!!r.public,phase:r.phase,time:r.time||0,seed:r.seed,winner:r.winner,report:r.report,strikes:(r.strikes||[]).filter(e=>e.witnesses?.includes(p.id)&&visible(r,p,{pos:e.from,owner:e.owner,type:e.type},allies)&&visible(r,p,{pos:e.to,owner:e.victim},allies)).map(({witnesses,...strike})=>strike),entities,known,players:r.players.map(o=>{const {id,name,race,ready,color,alive}=o;return o.id===p?.id?{...o,seen:undefined,receipts:undefined,finalStats:undefined}:{id,name,race,ready,color,alive,home:!p?.alive||p?.seen?.some(k=>k.type==='city'&&near(k.pos,o.home,.01))?o.home:null}})};}
+ return {soulDoctorRules:2,code:r.code,public:!!r.public,phase:r.phase,time:r.time||0,seed:r.seed,winner:r.winner,report:r.report,strikes:(r.strikes||[]).filter(e=>e.witnesses?.includes(p.id)&&visible(r,p,{pos:e.from,owner:e.owner,type:e.type},allies)&&visible(r,p,{pos:e.to,owner:e.victim},allies)).map(({witnesses,...strike})=>strike),entities,known,players:r.players.map(o=>{const {id,name,race,ready,color,alive}=o;return o.id===p?.id?{...o,seen:undefined,receipts:undefined,finalStats:undefined}:{id,name,race,ready,color,alive,home:!p?.alive||p?.seen?.some(k=>k.type==='city'&&near(k.pos,o.home,.01))?o.home:null}})};}
 export function order(r,id,c){
  const p=r.players.find(o=>o.id===id);
  if(!p)return false;
@@ -289,6 +291,15 @@ export function order(r,id,c){
  if(orderId!==undefined&&(typeof orderId!=='string'||!/^[-a-zA-Z0-9]{1,80}$/.test(orderId)))return false;
  const key=orderId&&'id-'+orderId;
  if(key&&Object.hasOwn(p.receipts||{},key))return true;
+ if(c.sequence!==undefined){
+  if(!Number.isSafeInteger(c.sequence)||c.sequence<=0||!Array.isArray(c.ids)||
+     !['move','attackMove','attack','hold','guard','follow'].includes(c.action))return false;
+  const requested=new Set(c.ids);
+  const actors=r.entities.filter(e=>requested.has(e.id)&&e.owner===id&&e.hp>0&&['unit','champion'].includes(e.type));
+  const current=actors.filter(e=>c.sequence>(e.orderSequence||0));
+  if(actors.length&&!current.length)return true;
+  c={...c,ids:current.map(e=>e.id)};
+ }
  if(!applyOrder(r,id,c))return false;
  if(c.action==='attack')recordAttack(r,id,byId(r,c.target)?.owner);
  if(key)(p.receipts??={})[key]=true;
@@ -314,12 +325,10 @@ function applyOrder(r,id,c){
   if(!hero)return deny('Awaiting commander respawn.');
   if(p.souls<costs[i])return deny('More souls required.');
   if(refreshMana(r,p).free<balance.upkeep[i])return deny('Claim another mana fountain.');
-  if(p.pop+pop[i]>cap)return deny('Army population limit reached.');
   p.souls-=costs[i];p.spent=(p.spent||0)+costs[i];p.pop+=pop[i];p.queue.push({slot:i,paidCost:costs[i],left:times[i]});refreshMana(r,p);return true;
  }
  if(c.action==='recall'){
   if(!hero)return deny('Awaiting commander respawn.');
-  if(hero.cargo)return deny('Drop the carried souls before recalling.');
   if(p.recallUntil)return deny('Already recalling.');
   if(p.recallReady>r.time)return deny('Recall is cooling down.');
   if(near(hero.pos,p.home,balance.homeRadius))return deny('Commander is already home.');
@@ -336,9 +345,8 @@ function applyOrder(r,id,c){
  if(c.action==='guard'||c.action==='follow'){
   const field=units.filter(e=>e.type==='unit');
   if(!field.length)return deny('Select mobile army units.');
-  if(c.action==='guard'&&field.some(u=>u.cargo))return deny('Deliver or drop carried souls first.');
   if(c.action==='guard'&&(!target||target.owner!==id||target.hp<=0||!['city','conduit'].includes(target.type)))return deny('Choose your city or a completed conduit.');
-  for(const u of field){idle(u);u.follow=c.action==='follow';if(!u.follow){u.guardPost=target.id;u.onPost=near(u.pos,target.pos,.115);u.guardState=u.onPost?'On guard':'Moving to post';}}
+  for(const u of field){if(c.sequence)u.orderSequence=c.sequence;idle(u);u.follow=c.action==='follow';if(!u.follow){u.guardPost=target.id;u.onPost=near(u.pos,target.pos,.115);u.guardState=u.onPost?'On guard':'Moving to post';}}
   return true;
  }
  if(c.action==='ability'){
@@ -354,21 +362,25 @@ function applyOrder(r,id,c){
   if(p.race==='Shapeshifters'){hero.guard=!hero.guard;p.cooldown=3;}
   return true;
  }
- if(c.action==='harvest'){
+ if(c.action==='harvest'||c.action==='captureSoul'){
   if(target?.type!=='soul'||target.hp<=0||!visible(r,p,target,allies))return false;
+  if(target.originalOwner!=null&&target.originalOwner!==id){
+   const city=allies.find(e=>e.type==='city');
+   if(!city||!near(city.pos,target.pos,balance.deliveryRadius)&&!world(r).route(target.pos,city.pos).length)return deny('No land route to your citadel.');
+   const doctor=entity(r,'doctor','Soul Doctor',id,target.pos,balance.doctorHp);
+   doctor.cargo={originalOwner:target.originalOwner,value:target.value??1};
+   doctor.mode='deliver';
+   r.entities.splice(r.entities.indexOf(target),1);
+   return true;
+  }
+  if(c.action==='captureSoul')return false;
   const carrier=pickCourier(r,id,target,c.ids);
   if(!carrier)return deny('Select a courier with a clear route and empty cargo slot.');
   if(carrier===hero)stopChannel(r,p,hero);
   idle(carrier);Object.assign(carrier,{follow:false,target:target.id,mode:'harvest'});return true;
  }
- if(c.action==='deliver'||c.action==='dropCargo'){
-  const loaded=selection.filter(e=>e.cargo);if(!loaded.length)return false;
-  for(const e of loaded){if(e===hero)stopChannel(r,p,e);idle(e);e.follow=false;
-   if(c.action==='deliver')e.mode='deliver';else dropCargo(r,e);}
-  return true;
- }
  if(c.action==='sacrifice'){
-  const e=selection[0];if(selection.length!==1||!e.guardPost||e.guardPost!==target?.id||target.hp<=0)return false;
+  const e=target;if(e?.type!=='unit'||e.owner!==id||e.guardPost||e.hp<=0)return false;
   e.hp=0;dropDeath(r,e);p.pop=Math.max(0,p.pop-pop[e.slot]);r.entities=r.entities.filter(x=>x!==e);
   for(const group of Object.values(p.groups||{})){const index=group.indexOf(e.id);if(index>=0)group.splice(index,1);}
   refreshMana(r,p);return true;
@@ -377,9 +389,13 @@ function applyOrder(r,id,c){
  if(!['attack','hold','move','attackMove'].includes(c.action)||(['move','attackMove'].includes(c.action)&&!point))return false;
  if(point&&['move','attackMove'].includes(c.action)&&!world(r).isLand(point))return deny('Water is impassable. Choose land.');
  let locallyOrdered=false;
- for(const e of selection.filter(e=>e.guardPost))if(localGuardOrder(r,e,c,target,point,stats[e.kind]?.[2]))locallyOrdered=true;
+ for(const e of selection.filter(e=>e.guardPost))if(localGuardOrder(r,e,c,target,point,stats[e.kind]?.[2])){
+  if(c.sequence)e.orderSequence=c.sequence;
+  locallyOrdered=true;
+ }
  if(hero&&units.includes(hero))stopChannel(r,p,hero);
  for(const [index,e] of units.entries()){
+ if(c.sequence)e.orderSequence=c.sequence;
  let goal=point;
  if(point&&units.length>1&&index){
   const slot=offset(point,.070*Math.sqrt(index),index*2.399963);
@@ -406,25 +422,34 @@ function courierRoute(r,e,dest,reach){
 export function pickCourier(r,id,target,ids){
  const pickup=typeof target==='string'?byId(r,target):target;
  if(pickup?.type!=='soul'||pickup.hp<=0)return null;
- const city=r.entities.find(e=>e.type==='city'&&e.owner===id&&e.hp>0);
+ if(pickup.originalOwner!=null&&pickup.originalOwner!==id)return null;
  let best=null,minimum=Infinity;
  for(const e of r.entities){
   if(e.owner!==id||e.hp<=0||!['unit','champion'].includes(e.type)||e.cargo||
     !(ids?.length?ids.includes(e.id):e.type==='champion'))continue;
-  if(e.guardPost&&pickup.originalOwner!=null&&pickup.originalOwner!==id&&e.guardPost!==city?.id)continue;
   if(e.guardPost&&!e.onPost)continue;
   const route=courierRoute(r,e,pickup.pos,.09);if(!route.length)continue;
-  let length=0,prev=e.pos;for(const pt of route){length+=dist(prev,pt);prev=pt;}
+  let length=near(e.pos,pickup.pos,.09)?dist(e.pos,pickup.pos):0,prev=e.pos;for(const pt of route){length+=dist(prev,pt);prev=pt;}
   if(length<minimum){best=e;minimum=length;}
  }
  return best;
 }
-function courierStep(r,p,e,speed,dt){
- const collecting=e.mode==='harvest';
- if(e.guardPost)e.guardState=collecting?'collecting':'delivering';
- const dest=collecting?byId(r,e.target):r.entities.find(a=>a.owner===p.id&&a.type==='city');
- if(!dest||dest.hp<=0||(!collecting&&!e.cargo)){idle(e);return;}
- const reach=collecting?.09:.14;
+function recoverFriendlySouls(r){
+ const claimed=new Set(r.entities.filter(e=>e.hp>0&&e.mode==='harvest').map(e=>e.target));
+ for(const soul of r.entities){
+  if(soul.type!=='soul'||soul.hp<=0||soul.originalOwner==null||claimed.has(soul.id))continue;
+  const eligible=r.entities.filter(e=>e.type==='unit'&&e.owner===soul.originalOwner&&e.hp>0&&
+   !e.guardPost&&!e.mode&&!e.target&&!e.cargo&&near(e.pos,soul.pos,.24)&&
+   (!e.follow||near(champ(r,e.owner)?.pos||e.pos,soul.pos,balance.followLeash)));
+  if(!eligible.length)continue;
+  const collector=pickCourier(r,soul.originalOwner,soul,eligible.map(e=>e.id));
+  if(collector){collector.target=soul.id;collector.mode='harvest';}
+ }
+}
+function collectLocalSoul(r,p,e,speed,dt){
+ const dest=byId(r,e.target),reach=.09;
+ if(dest?.type!=='soul'||dest.hp<=0||dest.originalOwner!=null&&dest.originalOwner!==p.id){idle(e);return;}
+ if(e.guardPost)e.guardState='collecting';
  if(!near(e.pos,dest.pos,reach)){
   if(!e.guardPost){advanceOnLand(r,e,dest.pos,speed*dt);return;}
   const route=guardRoute(r,e,dest.pos,reach-.001);
@@ -433,11 +458,19 @@ function courierStep(r,p,e,speed,dt){
   for(const point of route){const gap=dist(e.pos,point);e.pos=step(e.pos,point,budget);budget-=gap;if(budget<=0)break;}
   return;
  }
- if(!collecting){const value=e.cargo.value;p.souls+=value;p.delivered=(p.delivered||0)+value;p.lastDelivery={time:r.time,value};delete e.cargo;idle(e);return;}
- if(dest.originalOwner!==p.id&&((e.hit??-5)>r.time-.8||(e.progress=(e.progress||0)+dt)<1.25))return;
  const owner=dest.originalOwner??null,value=dest.value??1;dest.hp=0;idle(e);
- if(owner!=null&&owner!==p.id){e.cargo={originalOwner:owner,value};e.mode='deliver';return;}
  const key=owner==null?'harvested':'recovered';p[key]=(p[key]||0)+value;p.souls+=value;
+}
+function returnSoulToCity(r,p,doctor,dt){
+ const city=r.entities.find(e=>e.type==='city'&&e.owner===p.id&&e.hp>0);
+ if(!doctor.cargo||!city){doctor.hp=0;return;}
+ if(!near(doctor.pos,city.pos,balance.deliveryRadius)){
+  advanceOnLand(r,doctor,city.pos,balance.doctorSpeed*dt);
+  if(!near(doctor.pos,city.pos,balance.deliveryRadius))return;
+ }
+ const value=doctor.cargo.value;
+ p.souls+=value;p.delivered=(p.delivered||0)+value;p.lastDelivery={time:r.time,value};
+ delete doctor.cargo;doctor.hp=0;
 }
 function hit(r,a,b,damage){
  recordAttack(r,a.owner,b.owner);
@@ -450,9 +483,6 @@ function hit(r,a,b,damage){
  events.push({witnesses,id:r.strikeSeq,time:r.time,kind:a.kind,type:a.type,form:!!a.guard,source:a.id,owner:a.owner,victim:b.owner,from:[...a.pos],to:[...b.pos]});
  const p=r.players.find(x=>x.id===b.owner);
  b.hp-=damage*(b.shield>0?.55:1)*(b.guard?.65:1)*(b.onPost?(byId(r,b.guardPost)?.type==='conduit'?balance.conduitGuardProtection:balance.guardProtection):1);
- if(b.hp>0&&b.cargo&&a.owner!=null&&a.owner!==b.owner){
-  dropCargo(r,b);idle(b);
- }
  b.progress=0;b.lastAttacker=a.id;b.hitPosition=[...b.pos];b.hit=r.time;a.fired=r.time;a.beam=[...b.pos];
  if(b.type==='champion'&&(p.recallUntil||b.building))stopChannel(r,p,b);
  if(b.type==='city'){
@@ -462,6 +492,7 @@ function hit(r,a,b,damage){
  if(a.kind==='Chain Fiend')b.stun=.4;
  if(a.owner&&territory(r,a)?.id===a.owner&&r.players.find(x=>x.id===a.owner)?.race==='Demons')a.hp=Math.min(a.maxHp,a.hp+1.5);
 }
+const practiceTiming={firstRecruit:10,recruitInterval:16,siegeStart:90,decisionInterval:4};
 function bot(r,p){
  const hero=champ(r,p.id);if(!hero)return;
  const group=r.entities.filter(e=>e.owner===p.id&&e.hp>0&&['unit','champion'].includes(e.type));
@@ -473,8 +504,11 @@ function bot(r,p){
  }
  const opposition=nearby.filter(e=>e.owner!=null&&e.owner!==p.id&&permitBot(r,p,hero,e,dist));
  const nearest=list=>list.sort((a,b)=>dist(hero.pos,a.pos)-dist(hero.pos,b.pos))[0];
- if(p.souls)order(r,p.id,{action:'summon',slot:p.souls>=3&&p.mana.free>=3?2:0});
- for(const e of group)if(e.cargo&&e.mode!=='deliver')order(r,p.id,{action:'deliver',ids:[e.id]});
+ const siegeAllowed=!r.practice||r.time>=practiceTiming.siegeStart;
+ if(p.souls&&(!r.practice||r.time>=(p.nextRecruitAt??practiceTiming.firstRecruit))){
+  const siegeReady=siegeAllowed&&p.souls>=3&&p.mana.free>=3;
+  if(order(r,p.id,{action:'summon',slot:siegeReady?2:0})&&r.practice)p.nextRecruitAt=r.time+practiceTiming.recruitInterval;
+ }
  if(!busy(hero)){
   const site=nearest(nearby.filter(e=>e.type==='fountain'&&!e.claimed&&!e.builder));
   if(p.alert&&r.time-p.alert.time<3)order(r,p.id,{action:'recall'});
@@ -488,14 +522,14 @@ function bot(r,p){
  if(localThreats.length>mobile.length+1&&!near(hero.pos,p.home,.22)){
   order(r,p.id,{action:'move',ids:mobile.map(e=>e.id),point:p.home});return;
  }
- const courier=group.find(e=>e.cargo);
+ const courier=r.entities.find(e=>e.owner===p.id&&e.type==='doctor'&&e.cargo);
  const rival=r.players.filter(o=>permitOpponent(r,p,o)&&p.seen.some(m=>m.type==='city'&&m.owner===o.id)).map(o=>{
   const defenses=nearby.filter(e=>e.owner===o.id&&['unit','champion'].includes(e.type)&&dist(e.pos,o.home)<.65).length;
   return {player:o,defenses,score:dist(hero.pos,o.home)+defenses*.45};
  }).sort((a,b)=>a.score-b.score)[0];
  const target=nearest(enemies.filter(e=>e.cargo))||nearest(enemies);
  if(!target&&courier){order(r,p.id,{action:'attackMove',ids:mobile.map(e=>e.id),point:courier.pos});return;}
- if(!target&&rival&&mobile.length>=Math.max(3,rival.defenses+2)){
+ if(!target&&rival&&siegeAllowed&&mobile.length>=Math.max(3,rival.defenses+2)){
   order(r,p.id,{action:'attackMove',ids:mobile.map(e=>e.id),point:rival.player.home});return;
  }
  const quarry=target||nearest(nearby.filter(e=>e.type==='mob'));
@@ -518,9 +552,14 @@ function finishPlayer(r,p,placement){
   actions,seconds,apm:seconds>0?actions*60/seconds:0};
 }
 export function tick(r,dt){if(r.phase!=='playing'||!(dt>0))return;r.time+=dt;
+ // Recover cargo in saved rooms from older releases before orders or movement resume.
+ for(const actor of r.entities.filter(e=>e.type==='unit'||e.type==='champion')){
+  if(actor.cargo)dropCargo(r,actor);
+  if(actor.mode==='deliver')idle(actor);
+ }
  scanContacts(r,visible);
  solidCache.set(r,r.entities.filter(e=>e.hp>0&&['city','conduit','station'].includes(e.type)));
- const previousPositions=new Map(r.entities.filter(e=>['unit','champion','mob'].includes(e.type)).map(e=>[e,e.pos]));
+ const previousPositions=new Map(r.entities.filter(e=>['unit','champion','mob','doctor'].includes(e.type)).map(e=>[e,e.pos]));
  if(r.strikes)r.strikes=r.strikes.filter(e=>r.time-e.time<=1.25);
  for(const p of r.players.filter(p=>p.alive)){p.cooldown=Math.max(0,p.cooldown-dt);
  if(p.respawn&&p.respawn<=r.time){entity(r,'champion',p.race,p.id,arrivalPoint(r,p.home,r.seq),92);p.respawn=0;}
@@ -535,13 +574,18 @@ export function tick(r,dt){if(r.phase!=='playing'||!(dt>0))return;r.time+=dt;
   }
  }
  refreshMana(r,p);
- if(p.bot&&(p.think||0)<=r.time){p.think=r.time+2;bot(r,p);}}
+ if(p.bot&&(p.think||0)<=r.time){p.think=r.time+(r.practice?practiceTiming.decisionInterval:2);bot(r,p);}}
+ recoverFriendlySouls(r);
  for(const e of [...r.entities]){if(e.hp<=0||['soul','fountain','conduit'].includes(e.type)||e.buildTarget||e.recallUntil)continue;
  const p=r.players.find(x=>x.id===e.owner);e.cool=Math.max(0,e.cool-dt);e.shield=Math.max(0,(e.shield||0)-dt);e.frenzy=Math.max(0,(e.frenzy||0)-dt);
  if(e.stun>0){e.stun-=dt;continue}
+ if(e.type==='doctor'){
+  returnSoulToCity(r,p,e,dt);
+  continue;
+ }
  if(e.type==='station'){if(r.time>=e.expiry)e.hp=0;else for(const f of r.entities.filter(f=>f.owner===e.owner&&near(f.pos,e.pos,.28)&&f.hp>0))f.hp=Math.min(f.maxHp,f.hp+dt*2);continue}
  const land=territory(r,e);
- if(p&&land?.id===p.id){if(p.race==='Humans'&&!e.goal&&(e.hit||0)<r.time-5)e.hp=Math.min(e.maxHp,e.hp+dt*1.4);if(p.race==='Dragons')e.haste=r.time+3;}
+ if(p&&land?.id===p.id){if(e.type==='city'&&p.race==='Humans'&&(e.hit??0)<r.time-balance.recoveryDelay)e.hp=Math.min(e.maxHp,e.hp+dt*1.4);if(p.race==='Dragons')e.haste=r.time+3;}
  let [,dmg,range,speed]=stats[e.kind]||[0, e.type==='city'?8:e.type==='mob'?5:13,e.type==='city'?.34:.135,e.type==='mob'?.075:.155];
  if(e.kind==='Mimic'){const model=r.entities.find(f=>f.owner===e.owner&&f.kind!=='Mimic'&&stats[f.kind]&&near(e.pos,f.pos,.29));if(model){dmg=stats[model.kind][1];range=stats[model.kind][2];}}
  if(e.type==='champion'&&p.race==='Shapeshifters')speed=e.guard?.11:.205;
@@ -559,7 +603,7 @@ export function tick(r,dt){if(r.phase!=='playing'||!(dt>0))return;r.time+=dt;
  if(e.type==='unit'&&p.mana.strained)speed*=balance.strainSpeed;
  let target=byId(r,e.target);if(target?.hp<=0)target=null;
  if(target&&p&&!visible(r,p,target,r.entities.filter(a=>a.owner===p.id)))target=null;
- if(e.mode==='harvest'||e.mode==='deliver'){courierStep(r,p,e,speed,dt);continue;}
+ if(e.mode==='harvest'){collectLocalSoul(r,p,e,speed,dt);continue;}
  if(target&&!permitBot(r,p,e,target,dist))target=null;
  if(e.guardPost){
   target=guardDecision(r,e,range,dt,e.onPost?speed*1.2:speed,(unit,other)=>other.hp>0&&other.owner!==unit.owner&&!['fountain','soul'].includes(other.type)&&permitBot(r,p,unit,other,dist)&&visible(r,p,other,r.entities.filter(a=>a.owner===p.id)));
@@ -586,6 +630,17 @@ export function tick(r,dt){if(r.phase!=='playing'||!(dt>0))return;r.time+=dt;
  hit(r,e,target,dmg);e.cool=(e.frenzy?.65:1)*(e.type==='city'?1.7:1.25)/(e.type==='unit'&&p.mana.strained?balance.strainAttackRate:1);}continue;}
  if(e.guardPost)continue;
  const dest=target?.pos||e.goal;if(dest&&e.type!=='city'&&e.mode!=='hold'){advanceOnLand(r,e,dest,dt*speed);e.lastMove=r.time;if(!target&&dist(e.pos,dest)<.008){e.goal=null;e.mode=null;}}}
+ // Resolve every attack first so initiative order cannot grant a healing tick.
+ for(const actor of r.entities){
+  if(actor.hp<=0||actor.hp>=actor.maxHp||!['unit','champion','doctor','mob'].includes(actor.type))continue;
+  const lastCombat=Math.max(actor.hit??-Infinity,actor.fired??-Infinity);
+  const recoveryTime=Math.min(dt,r.time-lastCombat-balance.recoveryDelay);
+  if(recoveryTime<=0)continue;
+  let rate=actor.maxHp*balance.recoveryFractionPerSecond;
+  if((actor.type==='unit'||actor.type==='champion')&&!actor.goal&&
+    r.players.some(p=>p.id===actor.owner&&p.race==='Humans')&&territory(r,actor)?.id===actor.owner)rate+=1.4;
+  actor.hp=Math.min(actor.maxHp,actor.hp+rate*recoveryTime);
+ }
  const attempted=new Map();
  for(const [e,old] of previousPositions)if(old!==e.pos&&e.arrivalAt!==r.time)attempted.set(e,e.pos);
  separate(r);

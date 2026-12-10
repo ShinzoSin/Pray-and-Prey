@@ -117,7 +117,7 @@ map.focus(pos(0));
 const post={id:'post',type:'city',kind:'Humans',owner:'p',pos:pos(.1),hp:460,maxHp:460};
 const guard={id:'guard',type:'unit',kind:'Warden',owner:'p',pos:pos(.18),hp:40,maxHp:40,guardPost:post.id,onPost:true};
 const loot={id:'loot',type:'soul',kind:'Soul bundle',owner:null,originalOwner:'r',value:3,pos:pos(-.43),hp:1,maxHp:1};
-const courier={id:'courier',type:'unit',kind:'Imp',owner:'r',cargo:{originalOwner:'p',value:2},pos:pos(.42),hp:10,maxHp:10};
+const courier={id:'courier',type:'doctor',kind:'Soul Doctor',owner:'r',cargo:{originalOwner:'p',value:2},pos:pos(.42),hp:10,maxHp:10};
 const hidden={...loot,id:'hidden',pos:pos(Math.PI),value:11};
 const state={seed:42,time:3,entities:[post,guard,loot,courier,hidden],players:[
   {id:'p',race:'Humans',color:'#edc987',home:post.pos,alive:true},
@@ -168,13 +168,13 @@ for(const surface of [board,battle.layer,battle.fog,atlas])assert.ok(surface.fil
 console.log('PASS six simulated minutes of combat poses, bounded canvas allocation and recovery with unchanged camera, units and territory');
 
 const signatures=new Set();
-for(const roster of Object.values(factions))for(const kind of roster.slice(1)){
+for(const kind of [...Object.values(factions).flatMap(roster=>roster.slice(1)),'Soul Doctor']){
  const model=new Mesh();troopModels[kind](model);
  assert.ok(model.faces.some(f=>f.color==='team'));
  assert.ok(model.faces.every(f=>f.verts.length>=3&&f.verts.flat().every(Number.isFinite)));
  signatures.add(JSON.stringify(model.faces.map(f=>f.verts)));
 }
-assert.equal(signatures.size,15);
+assert.equal(signatures.size,16);
 const troopSurface=surfaces.find(s=>s.width===960&&s.height===768);
 troopSurface.restorePixels();encounter(361);assert.ok(troopSurface.fillCount()>0);
 console.log('PASS fifteen distinct troop meshes, team accents and combat sprite recovery');

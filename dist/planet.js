@@ -382,7 +382,7 @@ export class Planet {
       if(e.charge>state.time || e.shield>0 || e.frenzy>0){
         c.strokeStyle=e.shield>0?'#a9ddf0':'#ed966a';c.lineWidth=1.3;c.beginPath();c.arc(0,-4,10,0,TAU);c.stroke();
       }
-      const actor=e.type==='champion'||e.type==='unit'||e.type==='mob';
+      const actor=e.type==='champion'||e.type==='unit'||e.type==='mob'||e.type==='doctor';
       if(actor){
         c.save();
         // Lean the billboard's vertical axis toward the local surface normal at the limb.
@@ -398,7 +398,7 @@ export class Planet {
         drawBattleChampion(c,e,color,state.time);
       }else if(cityType)city(c,String(player?.race).toLowerCase(),color);
       else if(e.type==='fountain'||e.type==='conduit')manaStructure(c,e.type==='conduit',color);
-      else if((e.type!=='unit'&&e.type!=='mob')||!drawTroop(c,e,color,time))character(c,e,color,myId);
+      else if((e.type!=='unit'&&e.type!=='mob'&&e.type!=='doctor')||!drawTroop(c,e,color,time))character(c,e,color,myId);
       if(actor)c.restore();
       if((cityType || e.type==='conduit') && player){
         const seat=players.findIndex(o=>o.id===e.owner);
@@ -450,6 +450,11 @@ export class Planet {
       if(!carried && (e.type!=='soul'||e.originalOwner==null))continue;
       if(!(bundle.value>0))continue;
       const y=s.y-(carried?(e.type==='champion'?39:25):24)*scale;
+      if(carried&&e.type==='doctor'){
+        const glow=1+Math.sin(time*5)*.15;
+        ellipse(c,s.x,y+9*scale,5*scale*glow,6*scale*glow,'rgba(115,244,224,.45)');
+        polygon(c,[[s.x,y+4*scale],[s.x+3*scale,y+9*scale],[s.x,y+14*scale],[s.x-3*scale,y+9*scale]],'#cdfff2');
+      }
       const width=bundleMarker(c,s.x,y,bundle,players,carried,myId);
       this.painted.push({entity:e,x:s.x,y,rx:width*.56,ry:8});
     }
